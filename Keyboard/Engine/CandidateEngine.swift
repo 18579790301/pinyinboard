@@ -13,6 +13,9 @@ struct Candidate {
         self.kind = kind
         self.rest = rest
     }
+
+    /// 把这一串字母全部吃完的候选（词或整句），优先展示给用户
+    var full: Bool { rest.isEmpty }
 }
 
 /// 候选引擎（按真实输入法的做法）：
@@ -24,15 +27,21 @@ struct Candidate {
 final class CandidateEngine {
 
     static let lenBonus = 0.6
-    static let joinLog = 8.0
+    static let joinLog = 6.5
     static let rawScore = 1.6
     static let singlePen = 0.60    // 单字边惩罚，优先出词
     static let sentenceBoost = 0.4 // 整句候选整体靠前
     static let wholeBonus = 0.8    // 一个词就把整串字母吃完（说明就是个词）
     static let singleTailPen = 1.7 // 长句子里挂单字（不 + 证据），比真词矮一头
+    static let lmWeight = 2.2
+    static let fullCoverBonus = 0.8  // 正好把你的全部字母都吃完的整句，优先      // 「这两个词连在一起像不像人话」的权重
+    static let lmUnknown = CharLM.neverScore
+    static let lmSentenceFloor = -2.0   // 整句里每个连接点至少要「有人这么说过」，否则整句不要
 
     private let lexicon: Lexicon
     private let user: UserModel
+    private let lm = WordLM.shared
+    private let clm = CharLM.shared
 
     init(lexicon: Lexicon, user: UserModel) {
         self.lexicon = lexicon
@@ -54,6 +63,9 @@ final class CandidateEngine {
         let to: Int
         let score: Double
         let partial: Bool   // 末尾只打了一半音节
+        var firstScalar: UInt32 = 0
+        /// 这个词有几个汉字
+        var charLen: Int = 0
     }
 
     private struct Query {
@@ -104,10 +116,11 @@ final class CandidateEngine {
             if head == first, let segs = matchSegments(bytes: bytes, s: s, keyEnd: keyEnd, q: q, from: p) {
                 let freq = lexicon.freq(ofLine: line)
                 let wlen = lexicon.wordLength(ofLine: line)
+                let fs = lexicon.firstScalar(ofLine: line)
                 for seg in segs {
                     out.append(Edge(line: Int32(line), to: seg.to,
                                     score: score(freq: freq, wordLen: wlen, mode: seg.mode),
-                                    partial: seg.partial))
+                                    partial: seg.partial, firstScalar: fs, charLen: wlen))
                 }
             }
             line += 1
@@ -221,6 +234,36 @@ final class CandidateEngine {
         return sc
     }
 
+    /// 两个词接缝处的「像不像人话」分数：
+    /// 优先用词对概率，查不到就用「前词末字 → 后词首字」的邻接概率，
+    /// 都没有（语料里从没出现）就给一个明确的低分
+    private func joinScore(prevScalar: UInt32, prevLine: Int32, prevSingle: Bool,
+                           nextScalar: UInt32, nextLine: Int32, nextLen: Int) -> (score: Double, never: Bool) {
+        if prevLine >= 0, let w = lm.logProb(prev: prevLine, next: nextLine) {
+            return (w, false)
+        }
+        if prevScalar != 0, nextScalar != 0 {
+            if let c = clm.logProb(prev: prevScalar, next: nextScalar) {
+                // 接得顺：越顺越接近 0，生僻组合最多扣到 -1.8
+                return (max(-1.8, min(0.0, c)), false)
+            }
+            // 「单个字 + 多字词」是最容易拼错的地方（的|杀人犯、谁|避免）：
+            // 语料里查不到就当没这么说过；单字接单字则允许是表被截断了
+            if clm.isSaturated(prev: prevScalar) && (prevSingle && nextLen >= 2) == false {
+                return (CharLM.neverSoft, false)   // 该字的表被截断过，只能说少见
+            }
+            if clm.isSaturated(prev: prevScalar) {
+                return (CharLM.neverSoft, false)   // 该字的表被截断过，只能说少见
+            }
+            return (CharLM.neverScore, true)   // 语料里从没这么接过
+        }
+        return (CharLM.neverScore, false)
+    }
+
+    static func lastScalar(of word: String) -> UInt32 {
+        word.unicodeScalars.last?.value ?? 0
+    }
+
     // MARK: - 候选
 
     func candidates(raw: String, prev: String, limit: Int = 60) -> [Candidate] {
@@ -234,15 +277,25 @@ final class CandidateEngine {
         var seen = Set<String>()
 
         // 1) 整句：把整串字母切成若干词吃完的路径
+        //    只有「每个词之间的接缝在真实语料里出现过」才算人话，否则宁可不出
         let sentences = sentencePaths(q, prev: prev, cache: &cache)
-        let bestSentence = sentences.first?.score ?? 0
-        for s in sentences {
+        let natural = sentences.filter { $0.badJoins == 0 && ($0.joins == 0 || ($0.lmSum / Double($0.joins)) >= CandidateEngine.lmSentenceFloor) }
+        let bestSentence = natural.first?.score ?? 0
+        // 同一个开头最多给两句：「我都是如风/如飞/人防/人犯」这种近亲不该把栏位占满
+        var prefixCount: [String: Int] = [:]
+        var sentenceShown = 0
+        for s in natural {
             if seen.contains(s.text) { continue }
-            // 跟最优整句差太多的（拼凑出来的长句）就别占坑了
-            if s.score < bestSentence - 2.0 { continue }
+            if s.score < bestSentence - 1.5 { continue }
+            let key = String(s.text.prefix(2))
+            if prefixCount[key, default: 0] >= 2 { continue }
+            prefixCount[key, default: 0] += 1
             seen.insert(s.text)
-            arr.append(Candidate(text: s.text, score: s.score + CandidateEngine.sentenceBoost, kind: 0))
-            if arr.count >= 5 { break }
+            arr.append(Candidate(text: s.text,
+                                 score: s.score + CandidateEngine.sentenceBoost + CandidateEngine.fullCoverBonus,
+                                 kind: 0))
+            sentenceShown += 1
+            if sentenceShown >= 7 { break }
         }
 
         // 2) 词：从第一个字母开始的整词候选（没吃完的字母留在输入区继续拼）
@@ -261,9 +314,15 @@ final class CandidateEngine {
             seen.insert(word)
             var sc = e.score + user.uniBoost(word) + user.biBoost(prev: prev, word)
             // 吃掉的字母越多越可靠
-            if e.to < n { sc -= 0.55 * Double(n - e.to) }
+            if e.to < n { sc -= 0.80 * Double(n - e.to) }
             let tail = e.to < n ? String(decoding: q.bytes[e.to...], as: UTF8.self) : ""
             arr.append(Candidate(text: word, score: sc, kind: 0, rest: tail))
+        }
+
+        // 2.5) 排序：先排「把整串字母吃完」的（词或整句），再按分数；没吃完的放后面
+        arr.sort { a, b in
+            if a.full != b.full { return a.full && !b.full }
+            return a.score > b.score
         }
 
         // 3) 片段记忆（邮箱 / 电话 / 地址）压在最前
@@ -284,13 +343,24 @@ final class CandidateEngine {
     private struct Sentence {
         let text: String
         let score: Double
+        /// 这句话最后一个词的行号，用来查「下一个词接得顺不顺」
+        let last: Int32
+        /// 各连接点的语言模型分数累计 + 连接点个数（判断这话像不像人话）
+        let lmSum: Double
+        let joins: Int
+        /// 有几处接缝是「语料里从没这么说过」
+        let badJoins: Int
+        /// 这句话最后一个字（标量），查接缝用
+        let lastScalar: UInt32
+        /// 最后一个词有几个汉字
+        let lastCharLen: Int
     }
 
     /// 字母格子上的 n-best DP：每个位置保留前 K 条走到这里的路径
     private func sentencePaths(_ q: Query, prev: String, cache: inout [Int: [Edge]]) -> [Sentence] {
         let n = q.count
         let keep = 24
-        var slots: [Int: [Sentence]] = [0: [Sentence(text: "", score: 0)]]
+        var slots: [Int: [Sentence]] = [0: [Sentence(text: "", score: 0, last: -1, lmSum: 0, joins: 0, badJoins: 0, lastScalar: 0, lastCharLen: 1)]]
 
         var pos = 0
         while pos < n {
@@ -308,21 +378,38 @@ final class CandidateEngine {
                         let word = lexicon.word(ofLine: Int(e.line))
                         if word.isEmpty { continue }
                         var sc = entry.score + e.score + user.uniBoost(word)
+                        var lmSum = entry.lmSum
+                        var joins = entry.joins
+                        var badJoins = entry.badJoins
+                        let lastScalar = CandidateEngine.lastScalar(of: word)
                         if entry.text.isEmpty {
                             sc += user.biBoost(prev: prev, word)
                             if e.to == n { sc += CandidateEngine.wholeBonus }   // 一个词吃完整个输入
                         } else {
                             sc -= CandidateEngine.joinLog
                             if word.count == 1 { sc -= CandidateEngine.singleTailPen }
+                            // 语言模型：前一个词后面接这个词，人话里常不常见
+                            let js = joinScore(prevScalar: entry.lastScalar, prevLine: entry.last,
+                                               prevSingle: entry.lastCharLen <= 1,
+                                               nextScalar: e.firstScalar, nextLine: e.line,
+                                               nextLen: e.charLen)
+                            sc += CandidateEngine.lmWeight * js.score
+                            lmSum = entry.lmSum + js.score
+                            joins = entry.joins + 1
+                            if js.never { badJoins = entry.badJoins + 1 }
                         }
                         let text = entry.text + word
                         var bucket = slots[e.to] ?? []
                         if let dup = bucket.firstIndex(where: { $0.text == text }) {
                             if bucket[dup].score < sc {
-                                bucket[dup] = Sentence(text: text, score: sc)
+                                bucket[dup] = Sentence(text: text, score: sc, last: e.line,
+                                                       lmSum: lmSum, joins: joins, badJoins: badJoins,
+                                                       lastScalar: lastScalar, lastCharLen: e.charLen)
                             }
                         } else {
-                            bucket.append(Sentence(text: text, score: sc))
+                            bucket.append(Sentence(text: text, score: sc, last: e.line,
+                                                   lmSum: lmSum, joins: joins, badJoins: badJoins,
+                                                   lastScalar: lastScalar, lastCharLen: e.charLen))
                         }
                         if bucket.count > keep {
                             bucket = Array(bucket.sorted { $0.score > $1.score }.prefix(keep))

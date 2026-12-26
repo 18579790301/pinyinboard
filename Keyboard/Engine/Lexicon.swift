@@ -483,6 +483,30 @@ final class Lexicon {
     }
 
     /// 词有几个汉字（不分配字符串，扫描时用）
+    /// 词条第一个字的 Unicode 标量（查接缝时不做字符串解析，热路径用）
+    func firstScalar(ofLine i: Int) -> UInt32 {
+        guard i >= 0 && i < lineCount else { return 0 }
+        let s = Int(lineStarts[i])
+        let e = i + 1 < lineCount ? Int(lineStarts[i + 1]) : bytes.count
+        var t = s
+        while t < e && bytes[t] != 0x09 { t += 1 }
+        t += 1
+        guard t < e else { return 0 }
+        let b0 = bytes[t]
+        if b0 < 0x80 { return UInt32(b0) }
+        if b0 & 0xE0 == 0xC0, t + 1 < e {
+            return (UInt32(b0 & 0x1F) << 6) | UInt32(bytes[t + 1] & 0x3F)
+        }
+        if b0 & 0xF0 == 0xE0, t + 2 < e {
+            return (UInt32(b0 & 0x0F) << 12) | (UInt32(bytes[t + 1] & 0x3F) << 6) | UInt32(bytes[t + 2] & 0x3F)
+        }
+        if b0 & 0xF8 == 0xF0, t + 3 < e {
+            return (UInt32(b0 & 0x07) << 18) | (UInt32(bytes[t + 1] & 0x3F) << 12)
+                | (UInt32(bytes[t + 2] & 0x3F) << 6) | UInt32(bytes[t + 3] & 0x3F)
+        }
+        return 0
+    }
+
     func wordLength(ofLine i: Int) -> Int {
         guard i >= 0 && i < lineCount else { return 0 }
         let s = Int(lineStarts[i])
