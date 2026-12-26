@@ -26,14 +26,23 @@ struct Candidate {
 /// 这样输入永远有候选，多打一个字母也不会把候选打没。
 final class CandidateEngine {
 
+    /// 调试用：在命令行里用环境变量临时调参，不传就用默认值
+    private static func knob(_ key: String, _ def: Double) -> Double {
+        if let s = ProcessInfo.processInfo.environment[key], let v = Double(s) { return v }
+        return def
+    }
+
     static let lenBonus = 0.6
-    static let joinLog = 6.5
+    static let joinLog = knob("PBL_JOINLOG", 6.5)
     static let rawScore = 1.6
-    static let singlePen = 0.60    // 单字边惩罚，优先出词
+    static let singlePen = knob("PBL_SINGLEPEN", 0.60)   // 单字边惩罚，优先出词
     static let sentenceBoost = 0.4 // 整句候选整体靠前
     static let wholeBonus = 0.8    // 一个词就把整串字母吃完（说明就是个词）
-    static let singleTailPen = 1.7 // 长句子里挂单字（不 + 证据），比真词矮一头
-    static let lmWeight = 2.2
+    static let singleTailPen = knob("PBL_TAILPEN", 2.5)  // 长句子里挂单字（不 + 证据），比真词矮一头
+    static let skipPen = knob("PBL_SKIPPEN", 0.55)       // 每个「少打」的字母扣多少：知乎(zhi'hu) 吃 zhu 少打 2 个 → 扣 1.1
+    static let fullPathPen = knob("PBL_FULLPATH", 1.30)  // 剩下的字母本来能一节一节打全时，混打少打的字母再狠扣一档
+    static let lmWeight = knob("PBL_LMW", 2.2)
+    static let joinDiscount = knob("PBL_JOINDISC", 0.45)  // 两段拼起来本身就是个词时，接缝成本只收这么多
     static let fullCoverBonus = 0.8  // 正好把你的全部字母都吃完的整句，优先      // 「这两个词连在一起像不像人话」的权重
     static let lmUnknown = CharLM.neverScore
     static let lmSentenceFloor = -2.0   // 整句里每个连接点至少要「有人这么说过」，否则整句不要
@@ -79,6 +88,10 @@ final class CandidateEngine {
         let to: Int
         let mode: Int   // 1 全拼 2 全简拼 3 混打 4 末尾半截
         let partial: Bool
+        /// 这条边「少打」了几个字母（音节打全要的字数 − 实际吃掉的字母数）。
+        /// zhufengding 里 知乎(zhi'hu) 只吃 zhu 三个字母，少打 2 个 → 要扣分，
+        /// 免得它把「筑/珠 + 峰 + 顶」这种老老实实全拼出来的整句挤掉
+        var skip: Int = 0
     }
 
     /// 取一条词条的拼音键范围（到 \t 为止）
@@ -155,7 +168,9 @@ final class CandidateEngine {
                     }
                     if pref {
                         let w = lexicon.word(ofLine: line)
-                        if acc[w] == nil { acc[w] = lexicon.freq(ofLine: line) }
+                        let f = lexicon.freq(ofLine: line)
+                        // 一个字可能有好几行（shui/shuo/yue 都是「说」），取最热的那个读音
+                        if let old = acc[w], old >= f { } else { acc[w] = f }
                     }
                 }
             }
@@ -186,8 +201,15 @@ final class CandidateEngine {
                 let wlen = lexicon.wordLength(ofLine: line)
                 let fs = lexicon.firstScalar(ofLine: line)
                 for seg in segs {
+                    let base = score(freq: freq, wordLen: wlen, mode: seg.mode)
+                    var sc = base - CandidateEngine.skipPen * Double(seg.skip)
+                    // 这后面一串字母本来可以「一节一节全拼」吃掉（zhu|feng|ding），
+                    // 那就别让「知乎(z-hi)」这种中途少打一个字母的读法抢位置
+                    if seg.skip > 0, p < fullSplitOK.count, fullSplitOK[p] {
+                        sc -= CandidateEngine.fullPathPen * Double(seg.skip)
+                    }
                     out.append(Edge(line: Int32(line), to: seg.to,
-                                    score: score(freq: freq, wordLen: wlen, mode: seg.mode),
+                                    score: sc,
                                     partial: seg.partial, firstScalar: fs, charLen: wlen,
                                     mode: seg.mode))
                 }
@@ -221,8 +243,8 @@ final class CandidateEngine {
     private func matchSegments(bytes: [UInt8], s: Int, keyEnd: Int,
                                q: Query, from p: Int) -> [Seg]? {
         let n = q.count
-        // pos -> 模式标记位（1 全拼 / 2 简拼 / 4 混打），0 表示还没吃音节
-        var cur: [Int: UInt8] = [p: 0]
+        // pos -> (模式标记位 1 全拼 / 2 简拼 / 4 混打, 已经「少打」了几个字母)
+        var cur: [Int: (mask: UInt8, skip: Int)] = [p: (0, 0)]
         var partialSegs: [Seg] = []
         var pos = s
         while pos < keyEnd {
@@ -231,8 +253,8 @@ final class CandidateEngine {
             let sylLen = sylEnd - pos
             if sylLen == 0 { return nil }
             let isLast = sylEnd >= keyEnd
-            var next: [Int: UInt8] = [:]
-            for (p0, mask) in cur {
+            var next: [Int: (mask: UInt8, skip: Int)] = [:]
+            for (p0, st) in cur {
                 // 1) 整个音节打全
                 if p0 + sylLen <= n {
                     var ok = true
@@ -242,14 +264,26 @@ final class CandidateEngine {
                         t += 1
                     }
                     if ok {
-                        let m: UInt8 = (mask == 0 || mask == 1) ? 1 : 4
-                        next[p0 + sylLen, default: 0] |= m
+                        let m: UInt8 = (st.mask == 0 || st.mask == 1) ? 1 : 4
+                        let k = p0 + sylLen
+                        if let old = next[k] {
+                            next[k] = (old.mask | m, min(old.skip, st.skip))
+                        } else {
+                            next[k] = (m, st.skip)
+                        }
                     }
                 }
-                // 2) 只打首字母
+                // 2) 只打首字母。后面还有字母要继续拼，这算「少打」；
+                //    正好停在输入结尾的地方打首字母不算（打不全很正常）
                 if p0 < n && bytes[pos] == q.bytes[p0] {
-                    let m: UInt8 = (mask == 0 || mask == 2) ? 2 : 4
-                    next[p0 + 1, default: 0] |= m
+                    let m: UInt8 = (st.mask == 0 || st.mask == 2) ? 2 : 4
+                    let k = p0 + 1
+                    let nsk = st.skip + ((k < n) ? max(0, sylLen - 1) : 0)
+                    if let old = next[k] {
+                        next[k] = (old.mask | m, min(old.skip, nsk))
+                    } else {
+                        next[k] = (m, nsk)
+                    }
                 }
                 // 3) 末尾音节只打一半（必须正好停在输入结尾）
                 if isLast {
@@ -276,7 +310,8 @@ final class CandidateEngine {
         }
         var segs: [Seg] = []
         if pos >= keyEnd {
-            for (p0, mask) in cur where p0 <= n {
+            for (p0, st) in cur where p0 <= n {
+                let mask = st.mask
                 let mode: Int
                 switch mask {
                 case 1: mode = 1          // 全拼
@@ -284,7 +319,8 @@ final class CandidateEngine {
                 case 4: mode = 3          // 混着打
                 default: mode = mask == 0 ? 1 : 3
                 }
-                segs.append(Seg(to: p0, mode: mode, partial: false))
+                // 这条边一路走过来，中间有几处是「字母打了一半就跳过去」的
+                segs.append(Seg(to: p0, mode: mode, partial: false, skip: st.skip))
             }
         }
         segs.append(contentsOf: partialSegs)
@@ -333,7 +369,65 @@ final class CandidateEngine {
         word.unicodeScalars.last?.value ?? 0
     }
 
+    // MARK: - 词库里的「拼起来是个真词」证据
+
+    private var compoundCache: [Int64: Bool] = [:]
+
+    /// 「珠峰 + 顶」「峰 + 顶」这种：前一个词的末字和后一个词的首字，本身就是个两字词
+    /// （峰顶、你是、是你…）。这是比词频靠谱得多的「该不该连着说」的证据，
+    /// 有它就不该按「多切一刀」扣整份接缝成本。
+    private func isCompound(_ a: Int32, _ b: Int32) -> Bool {
+        if a < 0 || b < 0 { return false }
+        let k = Int64(a) << 32 | Int64(UInt32(bitPattern: b))
+        if let hit = compoundCache[k] { return hit }
+        var ok = false
+        let wa = lexicon.word(ofLine: Int(a))
+        let wb = lexicon.word(ofLine: Int(b))
+        let ka = lexicon.keyText(ofLine: Int(a))
+        let kb = lexicon.keyText(ofLine: Int(b))
+        if !wa.isEmpty, !wb.isEmpty {
+            let lastA = String(wa.suffix(1))
+            let firstB = String(wb.prefix(1))
+            if let sylA = ka.split(separator: "'").last, let sylB = kb.split(separator: "'").first {
+                let key = String(sylA) + "'" + String(sylB)
+                let target = lastA + firstB
+                if key.utf8.count <= 16 {
+                    for e in lexicon.entries(forKey: key) where e.word == target {
+                        ok = true
+                        break
+                    }
+                }
+            }
+        }
+        if compoundCache.count > 4096 { compoundCache.removeAll(keepingCapacity: true) }
+        compoundCache[k] = ok
+        return ok
+    }
+
     // MARK: - 候选
+
+    /// 每个起点 p 往后的字母，能不能正好切成若干个合法音节（不留零头）
+    private var fullSplitOK: [Bool] = []
+
+    private func fullySplittable(_ q: Query) -> [Bool] {
+        let n = q.count
+        var ok = [Bool](repeating: false, count: n + 1)
+        ok[n] = true
+        let maxLen = max(1, min(6, lexicon.maxSyllableLength))
+        var i = n - 1
+        while i >= 0 {
+            var l = 1
+            while l <= maxLen && i + l <= n {
+                if ok[i + l] {
+                    let s = String(decoding: q.bytes[i..<(i + l)], as: UTF8.self)
+                    if lexicon.syllables.contains(s) { ok[i] = true; break }
+                }
+                l += 1
+            }
+            i -= 1
+        }
+        return ok
+    }
 
     func candidates(raw: String, prev: String, limit: Int = 60) -> [Candidate] {
         let letters = CandidateEngine.letters(raw)
@@ -344,6 +438,9 @@ final class CandidateEngine {
         var cache: [Int: [Edge]] = [:]
         var arr: [Candidate] = []
         var seen = Set<String>()
+
+        // 每个位置往后，这一串字母能不能「一节一节全拼」地吃完（zhu|feng|ding 可以，wdsrf 不行）
+        fullSplitOK = fullySplittable(q)
 
         // 你只打了一个完整音节（zhu、ni、shi）：这时候要的是「这个读音的字」，
         // 按字频排（zhu → 主 住 祝 猪 注 …），而不是拿混打去猜「知乎/账户/只会」
@@ -406,17 +503,19 @@ final class CandidateEngine {
             return a.score > b.score
         }
 
-        // 2.6) 打不全（zh / sh 只打一半）：把「这些音节下的常用字」放最前面
-        if !oneSyllable {
+        // 2.6) 打不全（zh / sh 只打一半）：把「这些音节下的常用字」放最前面，
+        //      像系统输入法一样先出字，别让「之后/最后」这种猜出来的词占住第一位
+        if !oneSyllable || q.count == 1 {
             let prefChars = syllablePrefixChars(q, cap: 10)
             if !prefChars.isEmpty {
                 var lead: [Candidate] = []
-                for w in prefChars where !seen.contains(w) {
-                    seen.insert(w)
+                var leadSeen = Set<String>()
+                for w in prefChars where !leadSeen.contains(w) {
+                    leadSeen.insert(w)
                     lead.append(Candidate(text: w, score: 0, kind: 0))
                 }
                 if !lead.isEmpty {
-                    lead.append(contentsOf: arr)
+                    lead.append(contentsOf: arr.filter { !leadSeen.contains($0.text) })
                     arr = lead
                 }
             }
@@ -483,7 +582,12 @@ final class CandidateEngine {
                             sc += user.biBoost(prev: prev, word)
                             if e.to == n { sc += CandidateEngine.wholeBonus }   // 一个词吃完整个输入
                         } else {
-                            sc -= CandidateEngine.joinLog
+                            // 只有「前一个词 + 结尾一个字」拼起来本身就是个词（珠峰+顶 = 峰顶）才算自然，
+                            // 两边都是词的不打折，否则 玩上|齿什么、不真|格局 这种也会被放行
+                            let joined = word.count == 1 && entry.lastCharLen >= 2 && e.to == n
+                                && isCompound(Int32(entry.last), e.line)
+                            sc -= joined ? CandidateEngine.joinLog * CandidateEngine.joinDiscount
+                                        : CandidateEngine.joinLog
                             if word.count == 1 { sc -= CandidateEngine.singleTailPen }
                             // 语言模型：前一个词后面接这个词，人话里常不常见
                             let js = joinScore(prevScalar: entry.lastScalar, prevLine: entry.last,

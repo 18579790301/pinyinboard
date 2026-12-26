@@ -482,6 +482,16 @@ final class Lexicon {
         return String(decoding: bytes[(t1 + 1)..<t2], as: UTF8.self)
     }
 
+    /// 取某一行的拼音键（zhu'feng'ding）
+    func keyText(ofLine i: Int) -> String {
+        guard i >= 0 && i < lineCount else { return "" }
+        let s = Int(lineStarts[i])
+        let e = i + 1 < lineCount ? Int(lineStarts[i + 1]) : bytes.count
+        var t1 = s
+        while t1 < e && bytes[t1] != 0x09 { t1 += 1 }
+        return String(decoding: bytes[s..<t1], as: UTF8.self)
+    }
+
     /// 词有几个汉字（不分配字符串，扫描时用）
     /// 词条第一个字的 Unicode 标量（查接缝时不做字符串解析，热路径用）
     func firstScalar(ofLine i: Int) -> UInt32 {
