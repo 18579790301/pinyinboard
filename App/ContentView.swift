@@ -23,6 +23,16 @@ struct GuideView: View {
     var body: some View {
         NavigationView {
             List {
+                Section {
+                    Button {
+                        if let url = URL(string: "App-Prefs:root=General&path=Keyboard/KEYBOARDS") {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        Label("一键跳到键盘设置", systemImage: "gearshape")
+                    }
+                }
+
                 Section("第一次使用") {
                     StepRow(index: 1, text: "打开「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选择「不正经输入法」")
                     StepRow(index: 2, text: "再点进「不正经输入法」，打开「允许完全访问」（同步、剪贴板导入需要它）")
