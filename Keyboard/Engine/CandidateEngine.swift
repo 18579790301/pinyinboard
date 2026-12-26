@@ -124,6 +124,19 @@ final class CandidateEngine {
             return a.score > b.score
         }
 
+        // 2.9 一个整词都对不上（我要 / 中国人 / 我们要吃饭 这类），走多词拼接兜底
+        if arr.isEmpty {
+            var taken = 0
+            for (text, score) in bestPaths(letters, prev: prev, nbest: 4) {
+                if taken >= 2 { break }
+                if text.isEmpty || seen.contains(text) { continue }
+                seen.insert(text)
+                arr.append(Candidate(text: text, score: score, kind: 0))
+                taken += 1
+            }
+            arr.sort { $0.score > $1.score }
+        }
+
         // 3. 片段记忆（邮箱 / 电话 / 地址）压在最前
         let snippets = user.matchedSnippets(for: letters)
         if !snippets.isEmpty {
