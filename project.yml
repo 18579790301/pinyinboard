@@ -31,6 +31,8 @@ targets:
         excludes:
           - "Info.plist"
           - "PinyinBoard.entitlements"
+      - path: Keyboard/Engine
+      - path: Keyboard/Resources
     dependencies:
       - target: PinyinBoardKeyboard
         embed: true
