@@ -214,12 +214,34 @@ final class KeyboardViewController: UIInputViewController,
             return
         }
         buffer += letter
+        refreshMarkedText()
         updateCandidates()
+    }
+
+
+    // MARK: - 拼音回显（标记文本）
+
+    /// 正在打的拼音要显示在输入框里（就是系统输入法那种"打在框里还没变汉字"的样子），
+    /// 否则用户根本看不见自己按了什么。
+    private func refreshMarkedText() {
+        let proxy = textDocumentProxy
+        if buffer.isEmpty {
+            proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+        } else {
+            let n = buffer.utf16.count
+            proxy.setMarkedText(buffer, selectedRange: NSRange(location: n, length: 0))
+        }
+    }
+
+    /// 上屏前先把标记文本收回，避免字母重复落在输入框里
+    private func clearMarkedText() {
+        textDocumentProxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
     }
 
     private func handleDelete() {
         if !buffer.isEmpty {
             buffer.removeLast()
+            refreshMarkedText()
             updateCandidates()
             return
         }
@@ -272,6 +294,7 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     private func commitSilently(_ text: String, kind: Int) {
+        clearMarkedText()
         textDocumentProxy.insertText(text)
         if kind == 2 {
             lastCommitted = ""
@@ -300,6 +323,7 @@ final class KeyboardViewController: UIInputViewController,
 
     private func commitBufferAsIs() {
         guard !buffer.isEmpty else { return }
+        clearMarkedText()
         textDocumentProxy.insertText(buffer)
         lastCommitted = ""
         buffer = ""
@@ -341,6 +365,7 @@ final class KeyboardViewController: UIInputViewController,
             // 词打完了、后面还多打了几个字母：先把词上屏，尾巴继续拼（nihao w → 你好 + w）
             commit(cand.text, kind: cand.kind)
             buffer = cand.rest
+            refreshMarkedText()
             updateCandidates()
         } else {
             commit(cand.text, kind: cand.kind)
