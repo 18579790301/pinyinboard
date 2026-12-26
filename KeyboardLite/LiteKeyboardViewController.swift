@@ -38,7 +38,7 @@ final class LiteKeyboardViewController: UIInputViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let w = bounds.width
+        let w = view.bounds.width
         label.frame = CGRect(x: 0, y: 4, width: w, height: 18)
         let inset: CGFloat = 4
         let gap: CGFloat = 5
