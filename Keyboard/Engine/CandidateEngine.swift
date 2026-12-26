@@ -24,12 +24,12 @@ struct Candidate {
 final class CandidateEngine {
 
     static let lenBonus = 0.6
-    static let joinLog = 7.0
+    static let joinLog = 8.0
     static let rawScore = 1.6
-    static let singlePen = 0.45    // 单字边惩罚，优先出词
+    static let singlePen = 0.60    // 单字边惩罚，优先出词
     static let sentenceBoost = 0.4 // 整句候选整体靠前
     static let wholeBonus = 0.8    // 一个词就把整串字母吃完（说明就是个词）
-    static let singleTailPen = 1.0 // 长句子里挂单字（西安 + 月），比真词矮一头
+    static let singleTailPen = 1.7 // 长句子里挂单字（不 + 证据），比真词矮一头
 
     private let lexicon: Lexicon
     private let user: UserModel
@@ -112,10 +112,23 @@ final class CandidateEngine {
             }
             line += 1
         }
-        // 每个位置只留分最高的一批边，DP 不用在长尾上耗时间
-        if out.count > 160 {
+        // 每个位置只留分最高的一批边，但「把剩下的字母一次吃完」的长词必须留下，
+        // 否则 不正经 这种词会被一堆两字词挤出去
+        if out.count > 120 {
             out.sort { $0.score > $1.score }
-            out = Array(out.prefix(160))
+            var kept = Array(out.prefix(120))
+            var longOnes = out.filter { $0.to == n }
+            if longOnes.count > 120 { longOnes = Array(longOnes.prefix(120)) }
+            kept.append(contentsOf: longOnes)
+            var seenEdge = Set<Int>()
+            out = kept.filter { e in
+                let key = e.to * 100 + Int(e.line % 97)
+                let k2 = e.to << 20 | Int(e.line & 0xFFFFF)
+                if seenEdge.contains(k2) { return false }
+                seenEdge.insert(k2)
+                _ = key
+                return true
+            }
         }
         cache[p] = out
         return out
@@ -167,8 +180,7 @@ final class CandidateEngine {
                             t += 1
                         }
                         if ok {
-                            let base: UInt8 = mask == 0 ? 2 : mask
-                            partialSegs.append(Seg(to: n, mode: base == 1 ? 1 : 4, partial: true))
+                            partialSegs.append(Seg(to: n, mode: 4, partial: true))
                         }
                     }
                 }
@@ -183,7 +195,14 @@ final class CandidateEngine {
         var segs: [Seg] = []
         if pos >= keyEnd {
             for (p0, mask) in cur where p0 <= n {
-                segs.append(Seg(to: p0, mode: mask == 0 ? 1 : Int(mask), partial: false))
+                let mode: Int
+                switch mask {
+                case 1: mode = 1          // 全拼
+                case 2: mode = 2          // 全首字母
+                case 4: mode = 3          // 混着打
+                default: mode = mask == 0 ? 1 : 3
+                }
+                segs.append(Seg(to: p0, mode: mode, partial: false))
             }
         }
         segs.append(contentsOf: partialSegs)
@@ -196,7 +215,7 @@ final class CandidateEngine {
         case 1: sc += 1.30        // 全拼打完
         case 2: sc += 0.50        // 全简拼
         case 3: sc += 0.85        // 混着打
-        default: sc += 0.20       // 末尾半截
+        default: sc += 0.45       // 末尾半截（它会吃掉剩下的字母，得给点分）
         }
         if wordLen == 1 { sc -= CandidateEngine.singlePen }
         return sc
@@ -215,11 +234,15 @@ final class CandidateEngine {
         var seen = Set<String>()
 
         // 1) 整句：把整串字母切成若干词吃完的路径
-        for s in sentencePaths(q, prev: prev, cache: &cache) {
+        let sentences = sentencePaths(q, prev: prev, cache: &cache)
+        let bestSentence = sentences.first?.score ?? 0
+        for s in sentences {
             if seen.contains(s.text) { continue }
+            // 跟最优整句差太多的（拼凑出来的长句）就别占坑了
+            if s.score < bestSentence - 2.0 { continue }
             seen.insert(s.text)
             arr.append(Candidate(text: s.text, score: s.score + CandidateEngine.sentenceBoost, kind: 0))
-            if arr.count >= 6 { break }
+            if arr.count >= 5 { break }
         }
 
         // 2) 词：从第一个字母开始的整词候选（没吃完的字母留在输入区继续拼）
