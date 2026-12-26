@@ -3,6 +3,7 @@ import UIKit
 protocol CandidateBarDelegate: AnyObject {
     func candidateBar(_ bar: CandidateBar, didSelect index: Int)
     func candidateBarDidTapStar(_ bar: CandidateBar)
+    func candidateBarDidTapSymbol(_ bar: CandidateBar)
 }
 
 /// 候选栏：左边显示正在输入的拼音，中间横滑候选，右边 ★ 打开常用/片段面板
@@ -17,6 +18,7 @@ final class CandidateBar: UIView {
     private let composingLabel = UILabel()
     private let scroll = UIScrollView()
     private let starButton = UIButton(type: .system)
+    private let symbolButton = UIButton(type: .system)
     private var buttons: [UIButton] = []
 
     private(set) var items: [Candidate] = []
@@ -42,12 +44,22 @@ final class CandidateBar: UIView {
         starButton.setTitleColor(Theme.keyText, for: .normal)
         starButton.addTarget(self, action: #selector(tapStar), for: .touchUpInside)
         addSubview(starButton)
+
+        symbolButton.setTitle("符", for: .normal)
+        symbolButton.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+        symbolButton.setTitleColor(Theme.accent, for: .normal)
+        symbolButton.addTarget(self, action: #selector(tapSymbol), for: .touchUpInside)
+        addSubview(symbolButton)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     @objc private func tapStar() {
         delegate?.candidateBarDidTapStar(self)
+    }
+
+    @objc private func tapSymbol() {
+        delegate?.candidateBarDidTapSymbol(self)
     }
 
     func update(composing: String, candidates: [Candidate], prediction: Bool) {
@@ -85,6 +97,8 @@ final class CandidateBar: UIView {
 
         let starW: CGFloat = 30
         starButton.frame = CGRect(x: bounds.width - starW - 4, y: 0, width: starW, height: h)
+        let symW: CGFloat = 30
+        symbolButton.frame = CGRect(x: starButton.frame.minX - symW, y: 0, width: symW, height: h)
 
         let text = composingLabel.text ?? ""
         var labelW: CGFloat = 0
@@ -95,7 +109,7 @@ final class CandidateBar: UIView {
         composingLabel.frame = CGRect(x: 8, y: 0, width: labelW, height: h)
 
         let scrollX = 8 + labelW + (labelW > 0 ? 6 : 0)
-        let scrollW = max(20, starButton.frame.minX - 2 - scrollX)
+        let scrollW = max(20, symbolButton.frame.minX - 2 - scrollX)
         scroll.frame = CGRect(x: scrollX, y: 0, width: scrollW, height: h)
 
         var x: CGFloat = 0

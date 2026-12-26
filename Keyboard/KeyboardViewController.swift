@@ -4,11 +4,13 @@ final class KeyboardViewController: UIInputViewController,
                                    KeyboardViewDelegate,
                                    CandidateBarDelegate,
                                    SnippetPanelDelegate,
+                                   SymbolPanelDelegate,
                                    UIInputViewAudioFeedback {
 
     private let candidateBar = CandidateBar()
     private let keyboardView = KeyboardView()
     private let snippetPanel = SnippetPanel()
+    private let symbolPanel = SymbolPanel()
 
     private lazy var engine = CandidateEngine(lexicon: Lexicon.shared, user: UserModel.shared)
     private let user = UserModel.shared
@@ -31,8 +33,10 @@ final class KeyboardViewController: UIInputViewController,
         keyboardView.delegate = self
         snippetPanel.delegate = self
         snippetPanel.isHidden = true
+        symbolPanel.delegate = self
+        symbolPanel.isHidden = true
 
-        for v in [candidateBar, keyboardView, snippetPanel] {
+        for v in [candidateBar, keyboardView, snippetPanel, symbolPanel] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
@@ -55,7 +59,12 @@ final class KeyboardViewController: UIInputViewController,
             snippetPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
             snippetPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             snippetPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            snippetPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            snippetPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            symbolPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
+            symbolPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            symbolPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            symbolPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
         warmUpLexicon()
@@ -109,7 +118,7 @@ final class KeyboardViewController: UIInputViewController,
     // MARK: - 候选
 
     private func updateCandidates() {
-        if snippetPanel.isHidden == false { return }
+        if snippetPanel.isHidden == false || symbolPanel.isHidden == false { return }
 
         if buffer.isEmpty {
             let preds = user.nextWords(after: lastCommitted, limit: 8)
@@ -337,11 +346,37 @@ final class KeyboardViewController: UIInputViewController,
         showSnippets(true)
     }
 
+    func candidateBarDidTapSymbol(_ bar: CandidateBar) {
+        showSymbols(true)
+    }
+
     private func showSnippets(_ show: Bool) {
-        if show { snippetPanel.reload() }
+        if show {
+            snippetPanel.reload()
+            symbolPanel.isHidden = true
+        }
         snippetPanel.isHidden = !show
         keyboardView.isHidden = show
         if !show { updateCandidates() }
+    }
+
+    // MARK: - 标点面板
+
+    private func showSymbols(_ show: Bool) {
+        if show { snippetPanel.isHidden = true }
+        symbolPanel.isHidden = !show
+        keyboardView.isHidden = show
+        if !show { updateCandidates() }
+    }
+
+    func symbolPanel(_ panel: SymbolPanel, didTap symbol: String) {
+        commitBufferAsIs()
+        textDocumentProxy.insertText(symbol)
+        afterInsert(symbol)
+    }
+
+    func symbolPanelDidTapClose(_ panel: SymbolPanel) {
+        showSymbols(false)
     }
 
     // MARK: - 片段面板
