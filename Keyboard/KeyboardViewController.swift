@@ -1,0 +1,318 @@
+import UIKit
+
+final class KeyboardViewController: UIInputViewController,
+                                   KeyboardViewDelegate,
+                                   CandidateBarDelegate,
+                                   SnippetPanelDelegate,
+                                   UIInputViewAudioFeedback {
+
+    private let candidateBar = CandidateBar()
+    private let keyboardView = KeyboardView()
+    private let snippetPanel = SnippetPanel()
+
+    private lazy var engine = CandidateEngine(lexicon: Lexicon.shared, user: UserModel.shared)
+    private let user = UserModel.shared
+
+    private var buffer = ""
+    private var candidates: [Candidate] = []
+    private var lastCommitted = ""
+    private var pendingScan = false
+
+    var enableInputClicksWhenVisible: Bool { true }
+
+    // MARK: - 生命周期
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Theme.background
+
+        candidateBar.delegate = self
+        keyboardView.delegate = self
+        snippetPanel.delegate = self
+        snippetPanel.isHidden = true
+
+        for v in [candidateBar, keyboardView, snippetPanel] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
+
+        let height = view.heightAnchor.constraint(equalToConstant: Theme.keyboardHeight)
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
+
+        NSLayoutConstraint.activate([
+            candidateBar.topAnchor.constraint(equalTo: view.topAnchor),
+            candidateBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            candidateBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            candidateBar.heightAnchor.constraint(equalToConstant: Theme.barHeight),
+
+            keyboardView.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
+            keyboardView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            keyboardView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            keyboardView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            snippetPanel.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
+            snippetPanel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            snippetPanel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            snippetPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+
+        updateCandidates()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        user.reloadFromStore()
+        updateCandidates()
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        let appearance = textDocumentProxy.keyboardAppearance ?? .default
+        view.overrideUserInterfaceStyle = appearance == .dark ? .dark : .light
+    }
+
+    // MARK: - 候选
+
+    private func updateCandidates() {
+        if snippetPanel.isHidden == false { return }
+
+        if buffer.isEmpty {
+            let preds = user.nextWords(after: lastCommitted, limit: 8)
+            candidates = preds.map { Candidate(text: $0, score: 0, kind: 1) }
+            candidateBar.update(composing: "", candidates: candidates, prediction: !preds.isEmpty)
+            return
+        }
+
+        var list: [Candidate]
+        if keyboardView.latinMode {
+            let letters = CandidateEngine.letters(buffer)
+            var items: [Candidate] = []
+            for (sn, score) in user.matchedSnippets(for: letters) {
+                items.append(Candidate(text: sn.text, score: score, kind: 2))
+            }
+            items.append(Candidate(text: buffer, score: 10, kind: 3))
+            list = items
+        } else {
+            list = engine.candidates(raw: buffer, prev: lastCommitted, limit: 40)
+        }
+        candidates = list
+        candidateBar.update(composing: buffer, candidates: Array(list.prefix(30)), prediction: false)
+    }
+
+    // MARK: - 按键
+
+    func keyboardView(_ view: KeyboardView, didTapKey id: String) {
+        UIDevice.current.playInputClick()
+
+        switch id {
+        case "shift":
+            keyboardView.shiftOn.toggle()
+        case "delete":
+            handleDelete()
+        case "space":
+            handleSpace()
+        case "return":
+            handleReturn()
+        case "numbers":
+            keyboardView.numberMode = true
+        case "letters":
+            keyboardView.numberMode = false
+        case "globe":
+            handleGlobe()
+        case "mode":
+            keyboardView.latinMode.toggle()
+            updateCandidates()
+        case "comma":
+            commitBufferAsIs()
+            textDocumentProxy.insertText("，")
+            afterInsert("，")
+        case "period":
+            commitBufferAsIs()
+            textDocumentProxy.insertText("。")
+            afterInsert("。")
+        default:
+            handleCharacter(id)
+        }
+    }
+
+    private func handleCharacter(_ ch: String) {
+        guard ch.count == 1, let c = ch.first else { return }
+
+        if keyboardView.numberMode || !c.isLetter {
+            // 符号：先把还没上屏的字母落下去，再插入符号，这样邮箱能连续拼出来
+            commitBufferAsIs()
+            textDocumentProxy.insertText(ch)
+            afterInsert(ch)
+            return
+        }
+
+        var letter = String(c)
+        if keyboardView.shiftOn {
+            letter = letter.uppercased()
+            keyboardView.shiftOn = false
+        } else {
+            letter = letter.lowercased()
+        }
+
+        if buffer.count >= 24 {
+            commitBufferAsIs()
+            textDocumentProxy.insertText(letter)
+            afterInsert(letter)
+            return
+        }
+        buffer += letter
+        updateCandidates()
+    }
+
+    private func handleDelete() {
+        if !buffer.isEmpty {
+            buffer.removeLast()
+            updateCandidates()
+            return
+        }
+        textDocumentProxy.deleteBackward()
+        lastCommitted = ""
+        updateCandidates()
+    }
+
+    private func handleSpace() {
+        if buffer.isEmpty {
+            textDocumentProxy.insertText(" ")
+            lastCommitted = ""
+            updateCandidates()
+            return
+        }
+        if let first = candidates.first {
+            commit(first.text, kind: first.kind)
+        } else {
+            commit(buffer, kind: 3)
+        }
+    }
+
+    private func handleReturn() {
+        if !buffer.isEmpty {
+            if let first = candidates.first {
+                commitSilently(first.text, kind: first.kind)
+            } else {
+                commitSilently(buffer, kind: 3)
+            }
+            buffer = ""
+        }
+        textDocumentProxy.insertText("\n")
+        lastCommitted = ""
+        updateCandidates()
+        scheduleSnippetScan()
+    }
+
+    private func handleGlobe() {
+        if needsInputModeSwitchKey {
+            advanceToNextInputMode()
+        }
+    }
+
+    // MARK: - 上屏
+
+    private func commit(_ text: String, kind: Int) {
+        commitSilently(text, kind: kind)
+        buffer = ""
+        afterInsert(text, kind: kind)
+    }
+
+    private func commitSilently(_ text: String, kind: Int) {
+        textDocumentProxy.insertText(text)
+        if kind == 2 {
+            lastCommitted = ""
+        } else {
+            user.learn(word: text, prev: lastCommitted)
+            lastCommitted = text
+        }
+    }
+
+    /// 把当前拼音原样上屏（切换符号/标点时用）；拼音没选字就打断，不计入学习
+    private func commitBufferAsIs() {
+        guard !buffer.isEmpty else { return }
+        textDocumentProxy.insertText(buffer)
+        lastCommitted = ""
+        buffer = ""
+    }
+
+    private func afterInsert(_ text: String, kind: Int = 0) {
+        _ = text
+        _ = kind
+        updateCandidates()
+        scheduleSnippetScan()
+    }
+
+    private func scheduleSnippetScan() {
+        guard !pendingScan else { return }
+        pendingScan = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            self.pendingScan = false
+            if let ctx = self.textDocumentProxy.documentContextBeforeInput {
+                self.user.learnSnippets(from: ctx)
+            }
+        }
+    }
+
+    // MARK: - 候选点击 / 联想
+
+    func candidateBar(_ bar: CandidateBar, didSelect index: Int) {
+        guard index < candidates.count else { return }
+        let cand = candidates[index]
+        UIDevice.current.playInputClick()
+        if buffer.isEmpty {
+            // 联想词
+            textDocumentProxy.insertText(cand.text)
+            user.learn(word: cand.text, prev: lastCommitted)
+            lastCommitted = cand.text
+            updateCandidates()
+            scheduleSnippetScan()
+        } else {
+            commit(cand.text, kind: cand.kind)
+        }
+    }
+
+    func candidateBarDidTapStar(_ bar: CandidateBar) {
+        showSnippets(true)
+    }
+
+    private func showSnippets(_ show: Bool) {
+        if show { snippetPanel.reload() }
+        snippetPanel.isHidden = !show
+        keyboardView.isHidden = show
+        if !show { updateCandidates() }
+    }
+
+    // MARK: - 片段面板
+
+    func snippetPanel(_ panel: SnippetPanel, didSelect text: String) {
+        buffer = ""
+        textDocumentProxy.insertText(text)
+        lastCommitted = ""
+        showSnippets(false)
+        scheduleSnippetScan()
+    }
+
+    func snippetPanelDidTapClose(_ panel: SnippetPanel) {
+        showSnippets(false)
+    }
+
+    func snippetPanelDidTapClearLearning(_ panel: SnippetPanel) {
+        user.clearAll()
+        lastCommitted = ""
+        panel.reload()
+    }
+
+    func snippetPanelDidTapImport(_ panel: SnippetPanel) {
+        guard hasFullAccess else {
+            panel.reload()
+            return
+        }
+        if let s = UIPasteboard.general.string, user.importFrom(s) {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        panel.reload()
+    }
+}

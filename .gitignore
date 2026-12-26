@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+*.dSYM
+xcuserdata/
+*.xcodeproj/xcuserdata/
+PinyinBoard.xcodeproj/
+
+# Python
+__pycache__/
+*.pyc
+
+# 同步服务运行期数据
+Syncer/syncer_data.json
+Syncer/exports/
+
+# 词库源数据（可选，仓库里保留以便复现，但为了 clone 轻量可以忽略）
+# _data/char_pinyin.txt
+# _data/phrase_pinyin.txt
+# _data/jieba_dict.txt
+_data/dict.tsv
+
+# 工具输出
+.tmp-tool-results/
+node_modules/

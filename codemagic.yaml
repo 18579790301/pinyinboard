@@ -1,0 +1,49 @@
+workflows:
+  ios-unsigned:
+    name: Build unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        XCODE_SCHEME: "PinyinBoard"
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew install xcodegen || true
+          xcodegen --version
+      - name: Generate Xcode project
+        script: |
+          xcodegen generate
+          ls -la
+      - name: Archive unsigned app
+        script: |
+          xcodebuild \
+            -project PinyinBoard.xcodeproj \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/PinyinBoard.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ENABLE_BITCODE=NO \
+            archive
+      - name: Package into unsigned IPA
+        script: |
+          cd build
+          mkdir -p Payload
+          cp -R PinyinBoard.xcarchive/Products/Applications/PinyinBoard.app Payload/
+          zip -qry PinyinBoard-unsigned.ipa Payload
+          ls -lh PinyinBoard-unsigned.ipa
+          unzip -l PinyinBoard-unsigned.ipa | head -20
+    artifacts:
+      - build/PinyinBoard-unsigned.ipa
+      - /tmp/xcodebuild_logs/*.log
