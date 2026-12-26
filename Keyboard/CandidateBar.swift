@@ -40,13 +40,13 @@ final class CandidateBar: UIView {
         addSubview(scroll)
 
         starButton.setTitle("★", for: .normal)
-        starButton.titleLabel?.font = UIFont.systemFont(ofSize: 18)
+        starButton.titleLabel?.font = UIFont.systemFont(ofSize: 20)
         starButton.setTitleColor(Theme.keyText, for: .normal)
         starButton.addTarget(self, action: #selector(tapStar), for: .touchUpInside)
         addSubview(starButton)
 
         symbolButton.setTitle("符", for: .normal)
-        symbolButton.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .medium)
+        symbolButton.titleLabel?.font = UIFont.systemFont(ofSize: 18, weight: .medium)
         symbolButton.setTitleColor(Theme.accent, for: .normal)
         symbolButton.addTarget(self, action: #selector(tapSymbol), for: .touchUpInside)
         addSubview(symbolButton)
@@ -75,7 +75,7 @@ final class CandidateBar: UIView {
             let isSnippet = cand.kind == 2
             let isRaw = cand.kind == 3
             b.setTitle(cand.text, for: .normal)
-            b.titleLabel?.font = UIFont.systemFont(ofSize: isRaw ? 16 : 19)
+            b.titleLabel?.font = UIFont.systemFont(ofSize: isRaw ? 17 : 21)
             b.setTitleColor(isSnippet ? Theme.accent
                                       : (isRaw ? Theme.keyText.withAlphaComponent(0.55) : Theme.keyText),
                             for: .normal)

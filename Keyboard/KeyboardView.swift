@@ -15,14 +15,23 @@ final class KeyButton: UIButton {
 
     private var repeatTimer: Timer?
     private var firedRepeat = false
+    /// 平时底色 / 按下底色，按下时整个键明显变色，能看清按到了哪儿
+    var normalColor: UIColor? { didSet { applyColor() } }
+    var pressedColor: UIColor? { didSet { applyColor() } }
+
+    private func applyColor() {
+        backgroundColor = isHighlighted ? (pressedColor ?? normalColor) : normalColor
+    }
 
     override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.45 : 1.0 }
+        didSet {
+            UIView.animate(withDuration: 0.06) { self.applyColor() }
+        }
     }
 
     init() {
         super.init(frame: .zero)
-        layer.cornerRadius = 6
+        layer.cornerRadius = Theme.keyCorner
         layer.cornerCurve = .continuous
         layer.masksToBounds = false
         titleLabel?.textAlignment = .center
@@ -105,10 +114,9 @@ final class KeyboardView: UIView {
 
         let r4: [KeyDef] = [
             KeyDef(id: "numbers", title: "123", units: 1.2, special: true),
-            KeyDef(id: "voice", title: "🎤", units: 1.0, special: true),
             KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 1.0, special: true),
             KeyDef(id: "comma", title: "，", units: 0.8, special: true),
-            KeyDef(id: "space", title: "不正经输入法", units: 3.8, special: false),
+            KeyDef(id: "space", title: "不正经输入法", units: 4.6, special: false),
             KeyDef(id: "period", title: "。", units: 0.8, special: true),
             KeyDef(id: "return", title: "换行", units: 1.6, special: true)
         ]
@@ -130,10 +138,9 @@ final class KeyboardView: UIView {
         }
         let r4: [KeyDef] = [
             KeyDef(id: "letters", title: "ABC", units: 1.2, special: true),
-            KeyDef(id: "voice", title: "🎤", units: 1.0, special: true),
             KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 1.0, special: true),
             KeyDef(id: "comma", title: "，", units: 0.8, special: true),
-            KeyDef(id: "space", title: "不正经输入法", units: 3.8, special: false),
+            KeyDef(id: "space", title: "不正经输入法", units: 4.6, special: false),
             KeyDef(id: "period", title: "。", units: 0.8, special: true),
             KeyDef(id: "return", title: "换行", units: 1.6, special: true)
         ]
@@ -154,9 +161,11 @@ final class KeyboardView: UIView {
                 b.setTitle(def.title, for: .normal)
                 b.setTitleColor(Theme.keyText, for: .normal)
                 b.titleLabel?.font = def.special
-                    ? UIFont.systemFont(ofSize: 14, weight: .regular)
-                    : UIFont.systemFont(ofSize: 21, weight: .regular)
-                b.backgroundColor = def.special ? Theme.specialKey : Theme.key
+                    ? UIFont.systemFont(ofSize: Theme.specialFontSize, weight: .medium)
+                    : UIFont.systemFont(ofSize: Theme.letterFontSize, weight: .regular)
+                b.normalColor = def.special ? Theme.specialKey : Theme.key
+                b.pressedColor = def.special ? Theme.specialKeyPressed : Theme.keyPressed
+                b.backgroundColor = b.normalColor
                 b.accessibilityIdentifier = def.id
                 let keyID = def.id
                 b.onTap = { [weak self] in
@@ -186,17 +195,19 @@ final class KeyboardView: UIView {
                 switch def.id {
                 case "shift":
                     b.setTitle(shiftOn ? "⇪" : "⇧", for: .normal)
-                    b.backgroundColor = shiftOn ? Theme.key : Theme.specialKey
+                    b.normalColor = shiftOn ? Theme.key : Theme.specialKey
+                    b.pressedColor = shiftOn ? Theme.keyPressed : Theme.specialKeyPressed
+                    b.backgroundColor = b.normalColor
                 case "mode":
                     b.setTitle(latinMode ? "英" : "中", for: .normal)
                     b.setTitleColor(latinMode ? Theme.accent : Theme.keyText, for: .normal)
                 case "space":
                     b.setTitle("不正经输入法", for: .normal)
-                    b.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .medium)
+                    b.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .medium)
                     b.setTitleColor(Theme.accent, for: .normal)
                 case "return":
                     b.setTitle("换行", for: .normal)
-                    b.titleLabel?.font = UIFont.systemFont(ofSize: 14)
+                    b.titleLabel?.font = UIFont.systemFont(ofSize: 17)
                 default:
                     if def.units == 1, def.id.count == 1, def.id.first?.isLetter == true {
                         b.setTitle(shiftOn ? def.title.uppercased() : def.title.lowercased(),

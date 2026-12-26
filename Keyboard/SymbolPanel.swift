@@ -46,7 +46,7 @@ final class SymbolPanel: UIView {
             let b = UIButton(type: .system)
             b.setTitle(s, for: .normal)
             b.setTitleColor(Theme.keyText, for: .normal)
-            b.titleLabel?.font = UIFont.systemFont(ofSize: 21)
+            b.titleLabel?.font = UIFont.systemFont(ofSize: 24)
             b.backgroundColor = Theme.key
             b.layer.cornerRadius = 5
             b.addTarget(self, action: #selector(tapSymbol(_:)), for: .touchUpInside)
