@@ -1,13 +1,10 @@
 import Foundation
 
-/// 与 App 共享的存储：优先 App Group，没配置就退回本 target 的 UserDefaults（见 README）
+/// 存储在各自 target 的 UserDefaults 里。
+/// 不要用 App Group：扩展没带对应 entitlement 时，访问带容器的 suite 会让
+/// CFPreferences 与 cfprefsd 断开连接，出现卡顿甚至被系统杀掉。
 enum SharedStore {
-    static let appGroupID = "group.com.pinyinboard.shared"
-
-    static var defaults: UserDefaults {
-        if let d = UserDefaults(suiteName: appGroupID) { return d }
-        return UserDefaults.standard
-    }
+    static var defaults: UserDefaults { UserDefaults.standard }
 }
 
 /// 片段记忆：邮箱、电话、地址、验证码这类"输一次就想一键搞定"的串

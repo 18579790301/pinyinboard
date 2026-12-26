@@ -24,6 +24,7 @@ final class KeyboardViewController: UIInputViewController,
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        StageLog.mark("boot")
         view.backgroundColor = Theme.background
 
         candidateBar.delegate = self
@@ -59,10 +60,12 @@ final class KeyboardViewController: UIInputViewController,
 
         warmUpLexicon()
         updateCandidates()
+        StageLog.mark("ready")
     }
 
     /// 词库在后台线程一次载入，避免第一次按键才建索引（那会在主线程花几百毫秒，
     /// 有机率被系统判定卡死而杀掉键盘）。载入成功后候选栏短暂显示条数，便于确认。
+    /// 顺便把"上次异常中断在哪一步"显示出来（看一次就清）。
     private func warmUpLexicon() {
         candidateBar.update(composing: "词库载入中…", candidates: [], prediction: false)
         DispatchQueue.global(qos: .userInitiated).async {
@@ -70,12 +73,25 @@ final class KeyboardViewController: UIInputViewController,
             let n = lex.entryCount
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.candidateBar.update(composing: "词库 \(n) 条 ✓", candidates: [], prediction: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                let crashTail = StageLog.crashTail()
+                StageLog.clear()
+                let msg: String
+                if let crashTail {
+                    msg = "上次中断：" + String(crashTail.prefix(52))
+                } else {
+                    msg = "词库 \(n) 条 ✓"
+                }
+                self.candidateBar.update(composing: msg, candidates: [], prediction: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
                     self?.updateCandidates()
                 }
             }
         }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        StageLog.markCleanExit()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -115,14 +131,21 @@ final class KeyboardViewController: UIInputViewController,
             list = engine.candidates(raw: buffer, prev: lastCommitted, limit: 40)
         }
         candidates = list
+        StageLog.mark("cand" + String(list.count))
         candidateBar.update(composing: buffer, candidates: Array(list.prefix(20)), prediction: false)
     }
 
     // MARK: - 按键
 
     func keyboardView(_ view: KeyboardView, didTapKey id: String) {
-        UIDevice.current.playInputClick()
+        StageLog.mark("k:" + id)
+        autoreleasepool {
+            if enableInputClicksWhenVisible { UIDevice.current.playInputClick() }
+            handleTap(id)
+        }
+    }
 
+    private func handleTap(_ id: String) {
         switch id {
         case "shift":
             keyboardView.shiftOn.toggle()

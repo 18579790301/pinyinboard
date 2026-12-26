@@ -6,14 +6,18 @@ protocol CandidateBarDelegate: AnyObject {
 }
 
 /// 候选栏：左边显示正在输入的拼音，中间横滑候选，右边 ★ 打开常用/片段面板
+///
+/// 注意：这里**全部手工布局**，不用 Auto Layout / UIStackView。
+/// 之前用 scrollView + stackView 互相约束，候选一多就会解不出约束、
+/// 每帧反复重排，主线程被拖死，系统会判定键盘无响应并杀掉扩展。
 final class CandidateBar: UIView {
 
     weak var delegate: CandidateBarDelegate?
 
     private let composingLabel = UILabel()
     private let scroll = UIScrollView()
-    private let stack = UIStackView()
     private let starButton = UIButton(type: .system)
+    private var buttons: [UIButton] = []
 
     private(set) var items: [Candidate] = []
 
@@ -21,49 +25,23 @@ final class CandidateBar: UIView {
         super.init(frame: frame)
         backgroundColor = Theme.barBackground
 
-        composingLabel.font = UIFont.monospacedSystemFont(ofSize: 16, weight: .medium)
+        composingLabel.font = UIFont.monospacedSystemFont(ofSize: 15, weight: .medium)
         composingLabel.textColor = Theme.accent
         composingLabel.numberOfLines = 1
         composingLabel.lineBreakMode = .byTruncatingHead
-        composingLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(composingLabel)
 
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 2
-        stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.showsHorizontalScrollIndicator = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(stack)
+        scroll.showsVerticalScrollIndicator = false
+        scroll.alwaysBounceHorizontal = true
+        scroll.backgroundColor = .clear
         addSubview(scroll)
 
         starButton.setTitle("★", for: .normal)
         starButton.titleLabel?.font = UIFont.systemFont(ofSize: 18)
         starButton.setTitleColor(Theme.keyText, for: .normal)
-        starButton.translatesAutoresizingMaskIntoConstraints = false
         starButton.addTarget(self, action: #selector(tapStar), for: .touchUpInside)
         addSubview(starButton)
-
-        NSLayoutConstraint.activate([
-            composingLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            composingLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            composingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 96),
-
-            starButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            starButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            starButton.widthAnchor.constraint(equalToConstant: 30),
-
-            scroll.leadingAnchor.constraint(equalTo: composingLabel.trailingAnchor, constant: 8),
-            scroll.trailingAnchor.constraint(equalTo: starButton.leadingAnchor, constant: -2),
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            stack.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
-            stack.heightAnchor.constraint(equalTo: scroll.heightAnchor)
-        ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -77,10 +55,8 @@ final class CandidateBar: UIView {
         composingLabel.text = composing.isEmpty ? (prediction ? "联想" : "") : composing + "｜"
         composingLabel.textColor = composing.isEmpty ? Theme.keyText.withAlphaComponent(0.45) : Theme.accent
 
-        for v in stack.arrangedSubviews {
-            stack.removeArrangedSubview(v)
-            v.removeFromSuperview()
-        }
+        for b in buttons { b.removeFromSuperview() }
+        buttons.removeAll(keepingCapacity: true)
 
         for (idx, cand) in candidates.enumerated() {
             let b = UIButton(type: .system)
@@ -88,17 +64,49 @@ final class CandidateBar: UIView {
             let isRaw = cand.kind == 3
             b.setTitle(cand.text, for: .normal)
             b.titleLabel?.font = UIFont.systemFont(ofSize: isRaw ? 17 : 20)
-            b.setTitleColor(isSnippet ? Theme.accent : (isRaw ? Theme.keyText.withAlphaComponent(0.55) : Theme.keyText),
+            b.setTitleColor(isSnippet ? Theme.accent
+                                      : (isRaw ? Theme.keyText.withAlphaComponent(0.55) : Theme.keyText),
                             for: .normal)
             b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
             b.tag = idx
             b.addTarget(self, action: #selector(tapCandidate(_:)), for: .touchUpInside)
-            let long = UILongPressGestureRecognizer(target: self, action: #selector(longCandidate(_:)))
-            b.addGestureRecognizer(long)
-            b.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
-            stack.addArrangedSubview(b)
+            b.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longCandidate(_:))))
+            scroll.addSubview(b)
+            buttons.append(b)
         }
         scroll.setContentOffset(.zero, animated: false)
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let h = bounds.height
+        guard h > 0, bounds.width > 0 else { return }
+
+        let starW: CGFloat = 30
+        starButton.frame = CGRect(x: bounds.width - starW - 4, y: 0, width: starW, height: h)
+
+        let text = composingLabel.text ?? ""
+        var labelW: CGFloat = 0
+        if !text.isEmpty {
+            let raw = (text as NSString).size(withAttributes: [.font: composingLabel.font as Any]).width
+            labelW = max(18, min(96, raw + 4))
+        }
+        composingLabel.frame = CGRect(x: 8, y: 0, width: labelW, height: h)
+
+        let scrollX = 8 + labelW + (labelW > 0 ? 6 : 0)
+        let scrollW = max(20, starButton.frame.minX - 2 - scrollX)
+        scroll.frame = CGRect(x: scrollX, y: 0, width: scrollW, height: h)
+
+        var x: CGFloat = 0
+        for b in buttons {
+            var w = b.sizeThatFits(CGSize(width: 600, height: h)).width
+            if w.isNaN || w <= 1 { w = 46 }
+            w = min(w, scrollW)
+            b.frame = CGRect(x: x, y: 0, width: w, height: h)
+            x += w + 2
+        }
+        scroll.contentSize = CGSize(width: max(x, 1), height: h)
     }
 
     @objc private func tapCandidate(_ sender: UIButton) {
@@ -115,8 +123,9 @@ final class CandidateBar: UIView {
     }
 
     /// 临时提示（下一次 update 会被覆盖）
-    private func flash(_ message: String) {
+    func flash(_ message: String) {
         composingLabel.text = message
         composingLabel.textColor = Theme.accent
+        setNeedsLayout()
     }
 }
