@@ -37,6 +37,7 @@ struct DiagnosticView: View {
         lines = []
         DispatchQueue.global(qos: .userInitiated).async {
             var out: [String] = []
+            out.append("版本 \(Self.versionText())")
             out.append("内存(启动) \(Self.memoryMB()) MB")
 
             let t0 = Date()
@@ -60,6 +61,14 @@ struct DiagnosticView: View {
                 running = false
             }
         }
+    }
+
+    /// 版本号：来自 Info.plist 一处（MARKETING_VERSION + CURRENT_PROJECT_VERSION）
+    private static func versionText() -> String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let v = info["CFBundleShortVersionString"] as? String ?? "?"
+        let b = info["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
     }
 
     /// 当前进程占用的物理内存（MB）

@@ -108,7 +108,7 @@ final class KeyboardView: UIView {
             KeyDef(id: "voice", title: "🎤", units: 1.0, special: true),
             KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 1.0, special: true),
             KeyDef(id: "comma", title: "，", units: 0.7, special: true),
-            KeyDef(id: "space", title: "空格", units: 3.6, special: false),
+            KeyDef(id: "space", title: "不正经输入法", units: 3.6, special: false),
             KeyDef(id: "period", title: "。", units: 0.7, special: true),
             KeyDef(id: "return", title: "换行", units: 1.7, special: true)
         ]
@@ -133,7 +133,7 @@ final class KeyboardView: UIView {
             KeyDef(id: "voice", title: "🎤", units: 1.0, special: true),
             KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 1.0, special: true),
             KeyDef(id: "comma", title: "，", units: 0.7, special: true),
-            KeyDef(id: "space", title: "空格", units: 3.6, special: false),
+            KeyDef(id: "space", title: "不正经输入法", units: 3.6, special: false),
             KeyDef(id: "period", title: "。", units: 0.7, special: true),
             KeyDef(id: "return", title: "换行", units: 1.7, special: true)
         ]
@@ -191,8 +191,9 @@ final class KeyboardView: UIView {
                     b.setTitle(latinMode ? "英" : "中", for: .normal)
                     b.setTitleColor(latinMode ? Theme.accent : Theme.keyText, for: .normal)
                 case "space":
-                    b.setTitle("空格", for: .normal)
-                    b.titleLabel?.font = UIFont.systemFont(ofSize: 15)
+                    b.setTitle("不正经输入法", for: .normal)
+                    b.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+                    b.setTitleColor(Theme.accent, for: .normal)
                 case "return":
                     b.setTitle("换行", for: .normal)
                     b.titleLabel?.font = UIFont.systemFont(ofSize: 15)
