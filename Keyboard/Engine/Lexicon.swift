@@ -482,6 +482,25 @@ final class Lexicon {
         return String(decoding: bytes[(t1 + 1)..<t2], as: UTF8.self)
     }
 
+    /// 词有几个汉字（不分配字符串，扫描时用）
+    func wordLength(ofLine i: Int) -> Int {
+        guard i >= 0 && i < lineCount else { return 0 }
+        let s = Int(lineStarts[i])
+        let e = i + 1 < lineCount ? Int(lineStarts[i + 1]) : bytes.count
+        var t1 = s
+        while t1 < e && bytes[t1] != 0x09 { t1 += 1 }
+        var t2 = t1 + 1
+        while t2 < e && bytes[t2] != 0x09 { t2 += 1 }
+        var count = 0
+        var k = t1 + 1
+        while k < t2 {
+            let b = bytes[k]
+            if b & 0xC0 != 0x80 { count += 1 }   // UTF-8 首字节
+            k += 1
+        }
+        return count
+    }
+
     /// 把某一行切成（音节键字节范围、词、词频），失败返回 nil
     func fields(ofLine i: Int) -> (keyRange: Range<Int>, word: String, freq: Int32)? {
         guard i >= 0 && i < lineCount else { return nil }

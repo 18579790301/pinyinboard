@@ -42,6 +42,19 @@ def norm_syl(s):
         return None
     return r
 
+try:
+    import opencc
+    _cc = opencc.OpenCC('t2s')
+except Exception:
+    _cc = None
+
+EXTRA_S2S = {'妳': '你', '裡': '里', '麽': '么', '祕': '秘', '綫': '线', '牀': '床'}
+
+def to_simp(w):
+    if _cc is not None:
+        w = _cc.convert(w)
+    return ''.join(EXTRA_S2S.get(c, c) for c in w)
+
 def is_han(ch):
     return '\u4e00' <= ch <= '\u9fff' or '\u3400' <= ch <= '\u4dbf'
 
@@ -98,6 +111,32 @@ def compose(word):
         syls.append(r[0])
     return syls
 
+def compose_variants(word, limit=2):
+    """逐字拼读音，多音字再给最多两个备选读音（银行 yin'xing / yin'hang 都能打）"""
+    base = []
+    for ch in word:
+        r = char_readings.get(ch)
+        if not r:
+            return []
+        base.append(r[0])
+    out = [tuple(base)]
+    poly_pos = [i for i, c in enumerate(word) if len(char_readings.get(c) or []) > 1]
+    if len(poly_pos) > 1:
+        return out
+    for i, ch in enumerate(word):
+        if i not in poly_pos:
+            continue
+        reads = char_readings.get(ch) or []
+        for alt in reads[1:3]:
+            v = list(base)
+            v[i] = alt
+            t = tuple(v)
+            if t not in out:
+                out.append(t)
+            if len(out) >= limit:
+                return out
+    return out
+
 # ---------- 3. 词频 ----------
 entries = {}   # word -> freq
 with open(os.path.join(HERE, 'jieba_dict.txt'), encoding='utf-8') as f:
@@ -116,7 +155,48 @@ with open(os.path.join(HERE, 'jieba_dict.txt'), encoding='utf-8') as f:
             continue
         entries[w] = max(entries.get(w, 0.0), fr)
 
+_simp = {}
+for _w, _f in entries.items():
+    _s = to_simp(_w)
+    if not all(is_han(c) for c in _s):
+        continue
+    if _f > _simp.get(_s, 0.0):
+        _simp[_s] = _f
+entries = _simp
 print('jieba words:', len(entries))
+simp_chars = set()
+for _w in entries:
+    simp_chars.update(_w)
+print('simp chars:', len(simp_chars))
+
+# jieba 是分词词表，很多口语连写（很好 / 能不能 / 干什么）它按字切开，词表里没有；
+# 再叠一份真正的输入法词表（rime essay，44 万条带频率），补齐这类常用词
+essay_added = 0
+if os.path.exists(os.path.join(HERE, 'essay.txt')):
+    with open(os.path.join(HERE, 'essay.txt'), encoding='utf-8') as f:
+        for line in f:
+            parts = line.rstrip('\n').split('\t')
+            if len(parts) < 2:
+                continue
+            w, fs = parts[0], parts[1]
+            try:
+                fr = float(fs)
+            except ValueError:
+                continue
+            if not w or len(w) > 8 or not all(is_han(c) for c in w):
+                continue
+            if fr <= 0:
+                continue
+            w = to_simp(w)
+            if not all(is_han(c) for c in w):
+                continue
+            if fr < 60:
+                continue          # 低频长尾不要，词库要小、要准
+            old = entries.get(w, 0.0)
+            if fr > old:
+                entries[w] = fr
+            essay_added += 1
+print('essay words:', essay_added)
 
 # ---------- 3.2 字频统计：决定"常用字优先、生僻字靠后/剔除" ----------
 char_freq = defaultdict(float)
@@ -172,8 +252,8 @@ print('after supplement:', len(entries))
 
 # ---------- 4. 组装 pinyin key ----------
 CH_MIN = 300      # 单字最低词频（保证常用字齐全）
-WD_MIN = 12       # 多字词最低词频
-MAXLEN = 7
+WD_MIN = 50       # 多字词最低词频
+MAXLEN = 6
 
 rows = []         # (key, word, freq)
 seen = set()
@@ -206,11 +286,17 @@ for w, fr in entries.items():
     if any(c not in common_chars for c in w):
         continue
     syls = phrase_py.get(w)
-    if syls is None:
-        syls = compose(w)
-    if syls is None:
+    if syls is not None:
+        add("'".join(syls), w, fr)
         continue
-    add("'".join(syls), w, fr)
+    variants = compose_variants(w) if fr >= 400 else []
+    if not variants:
+        syls = compose(w)
+        if syls is None:
+            continue
+        variants = [tuple(syls)]
+    for i, v in enumerate(variants):
+        add("'".join(v), w, fr if i == 0 else max(fr / 8.0, 1.0))
 
 print('rows:', len(rows), 'poly:', poly_hits)
 
@@ -223,7 +309,7 @@ out_rows = []
 for key in by_key:
     lst = sorted(by_key[key], key=lambda x: (-x[0], len(x[1])))
     # 长尾裁剪：每个 key 最多 24 个候选
-    for fr, word in lst[:24]:
+    for fr, word in lst[:16]:
         out_rows.append((key, word, fr))
 
 out_rows.sort(key=lambda r: (r[0], -r[2]))
