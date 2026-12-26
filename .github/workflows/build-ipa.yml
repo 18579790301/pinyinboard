@@ -1,0 +1,63 @@
+name: build-ipa
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project PinyinBoard.xcodeproj \
+            -scheme PinyinBoard \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/PinyinBoard.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            archive > /tmp/archive.log 2>&1 || true
+          if ! grep -q "ARCHIVE SUCCEEDED" /tmp/archive.log; then
+            echo "=== build failed, errors ==="
+            grep -nE "error:" /tmp/archive.log | head -60
+            exit 1
+          fi
+          echo "archive ok"
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/PinyinBoard.xcarchive/Products/Applications/PinyinBoard.app build/Payload/
+          cd build && zip -qry PinyinBoard-unsigned.ipa Payload
+          ls -lh PinyinBoard-unsigned.ipa
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PinyinBoard-unsigned-ipa
+          path: build/PinyinBoard-unsigned.ipa
+
+      - name: Publish to Releases
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 拼音键盘 build ${{ github.run_number }}
+          body: |
+            未签名 IPA，用你自己的 Apple ID 重签后安装。
+            commit ${{ github.sha }}
+          files: build/PinyinBoard-unsigned.ipa
+          fail_on_unmatched_files: true
