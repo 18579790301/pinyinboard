@@ -14,8 +14,8 @@ final class Lexicon {
     static let shared = Lexicon()
 
     private let bytes: [UInt8]
-    private let lineStarts: [Int32]
-    private let lineCount: Int
+    private var lineStarts: [Int32] = []
+    private var lineCount = 0
 
     private(set) var syllables: Set<String> = []
     private(set) var syllablePrefixes: Set<String> = []
@@ -35,26 +35,124 @@ final class Lexicon {
     ]
 
     init() {
-        var raw: [UInt8] = []
-        if let url = Bundle(for: Lexicon.self).url(forResource: "dict", withExtension: "tsv"),
-           let data = try? Data(contentsOf: url) {
-            raw = [UInt8](data)
-        }
-        // 调试/命令行自测用：环境变量指定词库路径
-        if raw.isEmpty,
-           let p = ProcessInfo.processInfo.environment["PINYIN_DICT"],
-           let data = try? Data(contentsOf: URL(fileURLWithPath: p)) {
-            raw = [UInt8](data)
-        }
-        bytes = raw
+        bytes = Lexicon.loadTSV()
 
+        if let idx = Lexicon.loadIndex() {
+            // 离线索引：零解析读入，运行时不再做排序与字符串分配
+            let n = Int(Lexicon.u32(idx, 4))
+            let syllLen = Int(Lexicon.u32(idx, 8))
+            let abbrCount = Int(Lexicon.u32(idx, 12))
+            let lineOff = Int(Lexicon.u32(idx, 16))
+            let syllOff = Int(Lexicon.u32(idx, 20))
+            let abbrStartsOff = Int(Lexicon.u32(idx, 24))
+            let abbrLinesOff = Int(Lexicon.u32(idx, 28))
+            let abbrBlobOff = Int(Lexicon.u32(idx, 32))
+            let abbrBlobLen = Int(Lexicon.u32(idx, 36))
+
+            var ls: [Int32] = []
+            ls.reserveCapacity(n)
+            var i = 0
+            while i < n {
+                ls.append(Int32(bitPattern: Lexicon.u32(idx, lineOff + i * 4)))
+                i += 1
+            }
+            lineStarts = ls
+            lineCount = n
+
+            var syl = Set<String>()
+            syl.reserveCapacity(512)
+            var maxLen = 2
+            for part in String(decoding: Array(idx[syllOff..<(syllOff + syllLen)]), as: UTF8.self)
+                .split(separator: "\n") {
+                let t = String(part)
+                if t.isEmpty { continue }
+                syl.insert(t)
+                if t.count > maxLen { maxLen = t.count }
+            }
+            syllables = syl
+            maxSyllableLength = maxLen
+
+            var prefixes = Set<String>()
+            for t in syl {
+                var k = t.startIndex
+                while k < t.endIndex {
+                    prefixes.insert(String(t[t.startIndex...k]))
+                    k = t.index(after: k)
+                }
+            }
+            syllablePrefixes = prefixes
+
+            var st: [Int32] = []
+            st.reserveCapacity(abbrCount + 1)
+            i = 0
+            while i <= abbrCount {
+                st.append(Int32(bitPattern: Lexicon.u32(idx, abbrStartsOff + i * 4)))
+                i += 1
+            }
+            var dl: [Int32] = []
+            dl.reserveCapacity(abbrCount)
+            i = 0
+            while i < abbrCount {
+                dl.append(Int32(bitPattern: Lexicon.u32(idx, abbrLinesOff + i * 4)))
+                i += 1
+            }
+            abbrStarts = st
+            abbrLine = dl
+            abbrBytes = Array(idx[abbrBlobOff..<(abbrBlobOff + abbrBlobLen)])
+            return
+        }
+
+        // 兜底（没有 dict.idx 时按老办法现建，主要给命令行自测用）
+        buildInMemory()
+    }
+
+    // MARK: - 载入
+
+    private static func loadTSV() -> [UInt8] {
+        if let url = Bundle(for: Lexicon.self).url(forResource: "dict", withExtension: "tsv"),
+           let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
+            return [UInt8](data)
+        }
+        if let p = ProcessInfo.processInfo.environment["PINYIN_DICT"],
+           let data = try? Data(contentsOf: URL(fileURLWithPath: p)) {
+            return [UInt8](data)
+        }
+        return []
+    }
+
+    private static func loadIndex() -> [UInt8]? {
+        if let url = Bundle(for: Lexicon.self).url(forResource: "dict", withExtension: "idx"),
+           let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
+            let a = [UInt8](data)
+            if a.count > 40 && a[0] == 0x50 && a[1] == 0x42 && a[2] == 0x58 && a[3] == 0x31 {
+                return a
+            }
+        }
+        if let p = ProcessInfo.processInfo.environment["PINYIN_DICT"] {
+            let idxPath = (p as NSString).deletingPathExtension + ".idx"
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: idxPath),
+                                    options: .mappedIfSafe) {
+                let a = [UInt8](data)
+                if a.count > 40 && a[0] == 0x50 && a[1] == 0x42 && a[2] == 0x58 && a[3] == 0x31 {
+                    return a
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func u32(_ a: [UInt8], _ o: Int) -> UInt32 {
+        UInt32(a[o]) | (UInt32(a[o + 1]) << 8) | (UInt32(a[o + 2]) << 16) | (UInt32(a[o + 3]) << 24)
+    }
+
+    private func buildInMemory() {
         var starts: [Int32] = []
-        if !raw.isEmpty {
-            starts.reserveCapacity(raw.count / 22)
+        if !bytes.isEmpty {
+            starts.reserveCapacity(bytes.count / 22)
             starts.append(0)
             var i = 0
-            while i < raw.count {
-                if raw[i] == 10 && i + 1 < raw.count {
+            while i < bytes.count {
+                if bytes[i] == 10 && i + 1 < bytes.count {
                     starts.append(Int32(i + 1))
                 }
                 i += 1
@@ -339,4 +437,7 @@ final class Lexicon {
     }
 
     var isEmpty: Bool { lineCount == 0 }
+
+    /// 词条总数（自检/状态显示用）
+    var entryCount: Int { lineCount }
 }

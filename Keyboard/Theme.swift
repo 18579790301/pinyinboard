@@ -29,10 +29,13 @@ enum Theme {
             ? UIColor(white: 0.18, alpha: 1)
             : UIColor(white: 0.95, alpha: 1)
     }
-    static let keyboardHeight: CGFloat = 282
-    static let barHeight: CGFloat = 42
-    static let rowHeight: CGFloat = 43
-    static let rowGap: CGFloat = 7
+    /// 总高：候选栏 + 4 行按键 + 间距，接近系统键盘的紧凑度
+    static let keyboardHeight: CGFloat = 258
+    static let barHeight: CGFloat = 40
+    static let rowHeight: CGFloat = 46
+    static let rowGap: CGFloat = 5
     static let keyGap: CGFloat = 6
     static let sideInset: CGFloat = 3
+    static let topPad: CGFloat = 6
+    static let bottomPad: CGFloat = 6
 }

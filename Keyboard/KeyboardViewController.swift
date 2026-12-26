@@ -57,7 +57,25 @@ final class KeyboardViewController: UIInputViewController,
             snippetPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
+        warmUpLexicon()
         updateCandidates()
+    }
+
+    /// 词库在后台线程一次载入，避免第一次按键才建索引（那会在主线程花几百毫秒，
+    /// 有机率被系统判定卡死而杀掉键盘）。载入成功后候选栏短暂显示条数，便于确认。
+    private func warmUpLexicon() {
+        candidateBar.update(composing: "词库载入中…", candidates: [], prediction: false)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let lex = Lexicon.shared
+            let n = lex.entryCount
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.candidateBar.update(composing: "词库 \(n) 条 ✓", candidates: [], prediction: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    self?.updateCandidates()
+                }
+            }
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -97,7 +115,7 @@ final class KeyboardViewController: UIInputViewController,
             list = engine.candidates(raw: buffer, prev: lastCommitted, limit: 40)
         }
         candidates = list
-        candidateBar.update(composing: buffer, candidates: Array(list.prefix(30)), prediction: false)
+        candidateBar.update(composing: buffer, candidates: Array(list.prefix(20)), prediction: false)
     }
 
     // MARK: - 按键

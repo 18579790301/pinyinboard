@@ -9,6 +9,8 @@ struct ContentView: View {
                 .tabItem { Label("语音输入", systemImage: "mic.fill") }
             SyncView()
                 .tabItem { Label("同步", systemImage: "qrcode.viewfinder") }
+            DiagnosticView()
+                .tabItem { Label("自检", systemImage: "stethoscope") }
         }
     }
 }

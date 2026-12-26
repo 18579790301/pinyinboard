@@ -105,13 +105,12 @@ final class KeyboardView: UIView {
 
         let r4: [KeyDef] = [
             KeyDef(id: "numbers", title: "123", units: 1.3, special: true),
-            KeyDef(id: "globe", title: "🌐", units: 0.8, special: true),
-            KeyDef(id: "voice", title: "🎤", units: 0.9, special: true),
-            KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 0.9, special: true),
+            KeyDef(id: "voice", title: "🎤", units: 1.0, special: true),
+            KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 1.0, special: true),
             KeyDef(id: "comma", title: "，", units: 0.7, special: true),
-            KeyDef(id: "space", title: "空格", units: 2.9, special: false),
+            KeyDef(id: "space", title: "空格", units: 3.6, special: false),
             KeyDef(id: "period", title: "。", units: 0.7, special: true),
-            KeyDef(id: "return", title: "换行", units: 1.4, special: true)
+            KeyDef(id: "return", title: "换行", units: 1.7, special: true)
         ]
         return [r1, r2, r3, r4]
     }
@@ -131,13 +130,12 @@ final class KeyboardView: UIView {
         }
         let r4: [KeyDef] = [
             KeyDef(id: "letters", title: "ABC", units: 1.3, special: true),
-            KeyDef(id: "globe", title: "🌐", units: 0.8, special: true),
-            KeyDef(id: "voice", title: "🎤", units: 0.9, special: true),
-            KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 0.9, special: true),
+            KeyDef(id: "voice", title: "🎤", units: 1.0, special: true),
+            KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 1.0, special: true),
             KeyDef(id: "comma", title: "，", units: 0.7, special: true),
-            KeyDef(id: "space", title: "空格", units: 2.9, special: false),
+            KeyDef(id: "space", title: "空格", units: 3.6, special: false),
             KeyDef(id: "period", title: "。", units: 0.7, special: true),
-            KeyDef(id: "return", title: "换行", units: 1.4, special: true)
+            KeyDef(id: "return", title: "换行", units: 1.7, special: true)
         ]
         return [r1, r2, r3, r4]
     }
@@ -211,17 +209,20 @@ final class KeyboardView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard !buttons.isEmpty else { return }
-        let topPad: CGFloat = 4
+        let rowCount = CGFloat(max(1, rows.count))
+        let usable = bounds.height - Theme.topPad - Theme.bottomPad
+            - Theme.rowGap * (rowCount - 1)
+        let rowH = max(30, usable / rowCount)
         let unit = max(20, (bounds.width - 2 * Theme.sideInset - 9 * Theme.keyGap) / 10)
         for (ri, row) in rows.enumerated() {
             let widths = row.map { $0.units * unit + ($0.units - 1) * Theme.keyGap }
             let rowWidth = widths.reduce(0, +) + CGFloat(max(0, row.count - 1)) * Theme.keyGap
             var x = (bounds.width - rowWidth) / 2
-            let y = topPad + CGFloat(ri) * (Theme.rowHeight + Theme.rowGap)
+            let y = Theme.topPad + CGFloat(ri) * (rowH + Theme.rowGap)
             for (ci, def) in row.enumerated() {
                 guard ri < buttons.count, ci < buttons[ri].count else { continue }
                 let w = widths[ci]
-                buttons[ri][ci].frame = CGRect(x: x, y: y, width: w, height: Theme.rowHeight)
+                buttons[ri][ci].frame = CGRect(x: x, y: y, width: w, height: rowH)
                 x += w + Theme.keyGap
             }
         }
