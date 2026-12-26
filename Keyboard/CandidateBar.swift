@@ -27,7 +27,7 @@ final class CandidateBar: UIView {
         super.init(frame: frame)
         backgroundColor = Theme.barBackground
 
-        composingLabel.font = UIFont.monospacedSystemFont(ofSize: 15, weight: .medium)
+        composingLabel.font = UIFont.systemFont(ofSize: 13, weight: .medium)
         composingLabel.textColor = Theme.accent
         composingLabel.numberOfLines = 1
         composingLabel.lineBreakMode = .byTruncatingHead
@@ -64,8 +64,8 @@ final class CandidateBar: UIView {
 
     func update(composing: String, candidates: [Candidate], prediction: Bool) {
         items = candidates
-        composingLabel.text = composing.isEmpty ? (prediction ? "联想" : "") : composing + "｜"
-        composingLabel.textColor = composing.isEmpty ? Theme.keyText.withAlphaComponent(0.45) : Theme.accent
+        // 候选栏不再显示正在打的拼音字母（占地方又没信息量），只保留临时提示
+        composingLabel.text = ""
 
         for b in buttons { b.removeFromSuperview() }
         buttons.removeAll(keepingCapacity: true)
@@ -75,11 +75,11 @@ final class CandidateBar: UIView {
             let isSnippet = cand.kind == 2
             let isRaw = cand.kind == 3
             b.setTitle(cand.text, for: .normal)
-            b.titleLabel?.font = UIFont.systemFont(ofSize: isRaw ? 17 : 20)
+            b.titleLabel?.font = UIFont.systemFont(ofSize: isRaw ? 16 : 19)
             b.setTitleColor(isSnippet ? Theme.accent
                                       : (isRaw ? Theme.keyText.withAlphaComponent(0.55) : Theme.keyText),
                             for: .normal)
-            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
             b.tag = idx
             b.addTarget(self, action: #selector(tapCandidate(_:)), for: .touchUpInside)
             b.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longCandidate(_:))))
@@ -95,9 +95,9 @@ final class CandidateBar: UIView {
         let h = bounds.height
         guard h > 0, bounds.width > 0 else { return }
 
-        let starW: CGFloat = 30
+        let starW: CGFloat = 28
         starButton.frame = CGRect(x: bounds.width - starW - 4, y: 0, width: starW, height: h)
-        let symW: CGFloat = 30
+        let symW: CGFloat = 28
         symbolButton.frame = CGRect(x: starButton.frame.minX - symW, y: 0, width: symW, height: h)
 
         let text = composingLabel.text ?? ""

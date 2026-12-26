@@ -337,6 +337,11 @@ final class KeyboardViewController: UIInputViewController,
             lastCommitted = cand.text
             updateCandidates()
             scheduleSnippetScan()
+        } else if !cand.rest.isEmpty {
+            // 词打完了、后面还多打了几个字母：先把词上屏，尾巴继续拼（nihao w → 你好 + w）
+            commit(cand.text, kind: cand.kind)
+            buffer = cand.rest
+            updateCandidates()
         } else {
             commit(cand.text, kind: cand.kind)
         }

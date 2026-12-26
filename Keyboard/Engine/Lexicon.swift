@@ -440,4 +440,70 @@ final class Lexicon {
 
     /// 词条总数（自检/状态显示用）
     var entryCount: Int { lineCount }
+
+    // MARK: - 全表顺序扫描（音节级匹配用）
+
+    /// 原始字节表（每行 `音节'音节\t词\t词频`），供精确到音节的匹配算法直接按字节比较，
+    /// 避免每次按键都构造 9 万个 String。
+    var rawBytes: [UInt8] { bytes }
+    var rawLineStarts: [Int32] { lineStarts }
+
+    /// 只取词频，不构造字符串（候选扫描时每行都要读）
+    func freq(ofLine i: Int) -> Int32 {
+        guard i >= 0 && i < lineCount else { return 0 }
+        let s = Int(lineStarts[i])
+        let e = i + 1 < lineCount ? Int(lineStarts[i + 1]) : bytes.count
+        var t1 = s
+        while t1 < e && bytes[t1] != 0x09 { t1 += 1 }
+        var t2 = t1 + 1
+        while t2 < e && bytes[t2] != 0x09 { t2 += 1 }
+        guard t2 < e else { return 0 }
+        var freq: Int32 = 0
+        var k = t2 + 1
+        while k < e && bytes[k] != 0x0A && bytes[k] != 0x0D {
+            let d = Int32(bytes[k] - 0x30)
+            if d < 0 || d > 9 { break }
+            freq = freq * 10 + d
+            k += 1
+        }
+        return freq
+    }
+
+    /// 取某一行的词（只在真正要显示时才调用）
+    func word(ofLine i: Int) -> String {
+        guard i >= 0 && i < lineCount else { return "" }
+        let s = Int(lineStarts[i])
+        let e = i + 1 < lineCount ? Int(lineStarts[i + 1]) : bytes.count
+        var t1 = s
+        while t1 < e && bytes[t1] != 0x09 { t1 += 1 }
+        var t2 = t1 + 1
+        while t2 < e && bytes[t2] != 0x09 { t2 += 1 }
+        guard t2 <= e, t1 + 1 <= t2 else { return "" }
+        return String(decoding: bytes[(t1 + 1)..<t2], as: UTF8.self)
+    }
+
+    /// 把某一行切成（音节键字节范围、词、词频），失败返回 nil
+    func fields(ofLine i: Int) -> (keyRange: Range<Int>, word: String, freq: Int32)? {
+        guard i >= 0 && i < lineCount else { return nil }
+        let s = Int(lineStarts[i])
+        let e = i + 1 < lineCount ? Int(lineStarts[i + 1]) : bytes.count
+        guard s < e else { return nil }
+        var t1 = s
+        while t1 < e && bytes[t1] != 0x09 { t1 += 1 }          // '\t'
+        var t2 = t1 + 1
+        while t2 < e && bytes[t2] != 0x09 { t2 += 1 }
+        guard t1 < e, t2 < e else { return nil }
+        var nl = t2 + 1
+        while nl < e && bytes[nl] != 0x0A && bytes[nl] != 0x0D { nl += 1 }
+        let word = String(decoding: bytes[(t1 + 1)..<t2], as: UTF8.self)
+        var freq: Int32 = 0
+        var k = t2 + 1
+        while k < nl {
+            let d = Int32(bytes[k] - 0x30)
+            if d < 0 || d > 9 { break }
+            freq = freq * 10 + d
+            k += 1
+        }
+        return (s..<t1, word, freq)
+    }
 }

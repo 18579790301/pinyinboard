@@ -4,6 +4,15 @@ struct Candidate {
     let text: String
     let score: Double
     let kind: Int      // 0 常规 1 扩展预测 2 片段 3 原始字母
+    /// 点这个候选上屏后，还留在输入框里继续拼的字母（nihao w → 上屏「你好」还剩 w）
+    let rest: String
+
+    init(text: String, score: Double, kind: Int, rest: String = "") {
+        self.text = text
+        self.score = score
+        self.kind = kind
+        self.rest = rest
+    }
 }
 
 /// 候选引擎：音节切分 → 词级 DAG → n-best 组合，再叠加学习权重与片段记忆
@@ -13,6 +22,8 @@ final class CandidateEngine {
     static let joinLog = 7.0
     static let extPenalty = 2.5
     static let rawScore = 1.6
+    static let restPenalty = 3.0      // 后面还多打了字母（nihao w），基本只留「词+尾巴」那一个
+    static let predictPenalty = 1.25  // 少打的音节（w → 我们），按缺几个音节扣分
     static let abbrPenalty = 0.75     // 简拼补出来的音节扣分
     static let abbrJoin = 4.5         // 简拼多词拼接惩罚
     static let abbrSinglePen = 3.0    // 简拼里单字词额外惩罚
@@ -54,70 +65,169 @@ final class CandidateEngine {
     func candidates(raw: String, prev: String, limit: Int = 60) -> [Candidate] {
         let letters = CandidateEngine.letters(raw)
         guard !letters.isEmpty else { return [] }
+        let q = Array(letters.utf8)
 
-        var table: [String: (Double, Int)] = [:]
-        func put(_ text: String, _ score: Double, _ kind: Int) {
-            guard !text.isEmpty else { return }
-            if let old = table[text], old.0 >= score { return }
-            table[text] = (score, kind)
-        }
-
-        // 1. 词级 DAG 的 n-best 整句候选
-        for (text, score) in bestPaths(letters, prev: prev) {
-            put(text, score, 0)
-        }
-
-        // 1.2 简拼（首字母）：w -> 我的/我们，wd -> 我的，jttq -> 今天天气
-        for (text, score) in abbrCandidates(letters, prev: prev) {
-            put(text, score, 1)
-        }
-
-        // 1.3 混输：前段首字母 + 后段全拼（wdche -> 我的车）
-        for (text, score) in hybrid(letters, prev: prev) {
-            put(text, score, 1)
-        }
-
-        // 2. 输入没打完时的联想（ni → 你好 / 你们）
-        for path in segmenter.paths(letters, maxPaths: 2) {
-            if path.contains(where: { $0.partial }) { continue }
-            let key = path.map { $0.text }.joined(separator: "'")
-            let nin = path.count
-            for (sylCount, extKey) in lexicon.extendedKeys(forKey: key, limit: 24) {
-                let extra = max(0, sylCount - nin)
-                for e in lexicon.entries(forKey: extKey).prefix(3) {
-                    let ub = user.uniBoost(e.word)
-                    let pen = CandidateEngine.extPenalty * (ub > 0 ? 0.35 : 1.0) * Double(extra)
-                    let s = log10(Double(e.freq) + 1)
-                        + CandidateEngine.lenBonus * Double(max(0, e.word.count - 1))
-                        - pen + ub + user.biBoost(prev: prev, e.word)
-                    put(e.word, s, 1)
-                }
+        // 1. 音节级整词匹配：全拼 / 首字母 / 半截 + 混着打，全部支持
+        var hits: [(line: Int, score: Double, rest: Int, unfilled: Int)] = []
+        hits.reserveCapacity(96)
+        let bytes = lexicon.rawBytes
+        let starts = lexicon.rawLineStarts
+        let n = starts.count
+        var i = 0
+        while i < n {
+            let s = Int(starts[i])
+            let e = i + 1 < n ? Int(starts[i + 1]) : bytes.count
+            var keyEnd = s
+            while keyEnd < e && bytes[keyEnd] != 0x09 { keyEnd += 1 }   // 音节键到 \t 为止
+            if s < keyEnd && bytes[s] == q[0],
+               let m = CandidateEngine.matchWord(bytes: bytes, from: s, to: keyEnd, query: q, allowPredict: q.count <= 3),
+               m.rest <= 2 {
+                let freq = lexicon.freq(ofLine: i)
+                var sc = log10(Double(freq) + 1)
+                if m.exactFull { sc += 1.30 }
+                else if m.allInitials { sc += 0.50 }
+                else if m.partial { sc += 0.20 }
+                sc -= CandidateEngine.restPenalty * Double(m.rest)
+                sc -= CandidateEngine.predictPenalty * Double(m.unfilled)
+                hits.append((i, sc, m.rest, m.unfilled))
             }
+            i += 1
         }
-
-        // 3. 片段记忆（邮箱 / 电话 / 地址）
-        for (sn, score) in user.matchedSnippets(for: letters) {
-            put(sn.text, score, 2)
+        // 有「整词打完」的结果时，就不再塞"词+尾巴"和低分噪声，避免候选栏乱
+        let cleanCount = hits.reduce(0) { $0 + (($1.rest == 0 && $1.score > 0.8) ? 1 : 0) }
+        hits = hits.filter { h in
+            if h.score < 0.8 { return false }
+            if h.rest > 0 { return cleanCount < 4 }
+            return true
         }
+        hits.sort { $0.score > $1.score }
+        if cleanCount < 4 { hits = Array(hits.prefix(limit)) }
 
-        // 4. 已学到的接续词拼接：我的 → 我的车
-        let base = table
-        for (text, value) in base {
-            let conts = user.continuations(text, limit: 2)
-            for (i, nxt) in conts.enumerated() {
-                put(text + nxt, value.0 - 0.15 - 0.6 * Double(i), 0)
-            }
+        // 2. 展开词、叠加学习权重、去重（同词只留一次）
+        var arr: [Candidate] = []
+        var seen = Set<String>()
+        arr.reserveCapacity(min(limit, hits.count))
+        for h in hits {
+            if arr.count >= limit { break }
+            let word = lexicon.word(ofLine: h.line)
+            if word.isEmpty || seen.contains(word) { continue }
+            seen.insert(word)
+            var sc = h.score
+            if word.count > 4 { sc -= 0.35 }
+            sc += user.uniBoost(word) + user.biBoost(prev: prev, word)
+            let tail = h.rest > 0 ? String(decoding: q[(q.count - h.rest)...], as: UTF8.self) : ""
+            arr.append(Candidate(text: word, score: sc,
+                                 kind: h.unfilled > 0 ? 1 : 0, rest: tail))
         }
-
-        // 5. 原始字母（英文/账号直接上屏）
-        put(letters, CandidateEngine.rawScore, 3)
-
-        var arr = table.map { Candidate(text: $0.key, score: $0.value.0, kind: $0.value.1) }
         arr.sort { a, b in
             if abs(a.score - b.score) < 0.0001 { return a.text.count < b.text.count }
             return a.score > b.score
         }
+
+        // 3. 片段记忆（邮箱 / 电话 / 地址）压在最前
+        let snippets = user.matchedSnippets(for: letters)
+        if !snippets.isEmpty {
+            var head = snippets.map { Candidate(text: $0.0.text, score: $0.1, kind: 2) }
+            head.append(contentsOf: arr.filter { c in !head.contains(where: { $0.text == c.text }) })
+            arr = head
+        }
+
+        // 4. 原始字母（英文/账号直接上屏）永远放最后
+        arr.append(Candidate(text: letters, score: CandidateEngine.rawScore, kind: 3))
         return Array(arr.prefix(limit))
+    }
+
+    /// 音节级匹配结果
+    private struct WordMatch {
+        var exactFull = false     // 输入正好等于整个词的拼音（xianyue → 弦月）
+        var allInitials = false   // 输入正好等于每个音节的首字母（nh → 你好）
+        var partial = false       // 最后一个音节只打了一半（nih → 你好）
+        var rest = 0              // 词打完了、后面还多打的字母个数（nihaow → 你好 + w）
+        var unfilled = 0          // 少打了几个音节（w → 我们，缺 1 个）
+    }
+
+    /// 用「每个音节要么整段、要么首字母」的方式去对一条词条的拼音键，
+    /// 最后一段允许只打一半（打不完全，也能猜）。
+    private static func matchWord(bytes: [UInt8], from s: Int, to e: Int,
+                                  query q: [UInt8], allowPredict: Bool) -> WordMatch? {
+        var reach: [Int] = [0]
+        var pos = s
+        var sylCount = 0
+        var usedFullAll = true
+        var partialHit = false
+        var bestEnd = -1
+        let nq = q.count
+        while pos < e {
+            var sylEnd = pos
+            while sylEnd < e && bytes[sylEnd] != 0x27 { sylEnd += 1 }   // '
+            let sylLen = sylEnd - pos
+            if sylLen == 0 { return nil }
+            sylCount += 1
+            let isLast = sylEnd >= e
+            var next: [Int] = []
+            next.reserveCapacity(reach.count * 2)
+            for p in reach {
+                if p >= nq { continue }
+                // 只打首字母
+                if bytes[pos] == q[p] {
+                    next.append(p + 1)
+                    usedFullAll = false
+                }
+                // 整段音节
+                if p + sylLen <= nq {
+                    var ok = true
+                    var t = 0
+                    while t < sylLen {
+                        if bytes[pos + t] != q[p + t] { ok = false; break }
+                        t += 1
+                    }
+                    if ok { next.append(p + sylLen) }
+                }
+                // 最后一段只打了一半
+                if isLast {
+                    let rem = nq - p
+                    if rem > 0 && rem < sylLen {
+                        var ok = true
+                        var t = 0
+                        while t < rem {
+                            if bytes[pos + t] != q[p + t] { ok = false; break }
+                            t += 1
+                        }
+                        if ok { partialHit = true; bestEnd = nq }
+                    }
+                }
+            }
+            if next.isEmpty { break }
+            reach = next
+            pos = sylEnd + 1
+        }
+        // 音节全部用完：取最长匹配位置
+        var consumed = -1
+        var unfilled = 0
+        if pos >= e {
+            for p in reach where p <= nq { if p > consumed { consumed = p } }
+        } else if allowPredict && partialHit == false {
+            // 只打了前几个音节（w → 我们）：允许预测，缺的音节按个数扣分
+            for p in reach where p <= nq { if p > consumed { consumed = p } }
+            if consumed > 0 {
+                var left = 0
+                var k = pos
+                while k < e { if bytes[k] == 0x27 { left += 1 }; k += 1 }
+                unfilled = left + 1
+            }
+        }
+        if consumed < 0 {
+            if partialHit && bestEnd == nq { consumed = nq } else { return nil }
+        }
+
+        var m = WordMatch()
+        let fullLen = e - s - (sylCount - 1)   // 去掉分隔符的拼音总长
+        m.exactFull = !partialHit && usedFullAll && consumed == fullLen
+        m.allInitials = !partialHit && consumed == sylCount
+        m.partial = partialHit
+        m.rest = nq - consumed
+        m.unfilled = unfilled
+        return m
     }
 
     // MARK: - 词级 DAG
