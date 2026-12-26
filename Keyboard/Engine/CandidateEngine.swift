@@ -66,6 +66,8 @@ final class CandidateEngine {
         var firstScalar: UInt32 = 0
         /// 这个词有几个汉字
         var charLen: Int = 0
+        /// 匹配方式：1 全拼 2 全简拼 3 混打 4 末尾半截
+        var mode: Int = 0
     }
 
     private struct Query {
@@ -99,6 +101,72 @@ final class CandidateEngine {
         return lo
     }
 
+    /// 输入本身是不是一个「完整音节」（zhu / ni / hao / zhong），
+    /// 判断依据：词库里有拼音键正好等于这串字母的词（单音节键没有 ' 号）
+    private func isWholeSyllable(_ q: Query) -> Bool {
+        guard q.count >= 1, q.count <= 6 else { return false }
+        let bytes = lexicon.rawBytes
+        let starts = lexicon.rawLineStarts
+        var line = lowerBound(q.bytes[0], bytes, starts)
+        while line < starts.count {
+            let (s, keyEnd) = keyRange(line, bytes, starts)
+            if s >= keyEnd { line += 1; continue }
+            if bytes[s] > q.bytes[0] { return false }
+            if keyEnd - s == q.count {
+                var same = true
+                var t = 0
+                while t < q.count {
+                    if bytes[s + t] != q.bytes[t] { same = false; break }
+                    t += 1
+                }
+                if same { return true }
+            }
+            line += 1
+        }
+        return false
+    }
+
+    /// 打不全的时候：这串字母是某些音节的「开头」（zh、shan、zho），
+    /// 把这些音节下的常用字按字频挑出来（zh → 这 只 中 主 张 …），跟系统输入法一个手感
+    private func syllablePrefixChars(_ q: Query, cap: Int) -> [String] {
+        guard q.count >= 1, q.count <= 5 else { return [] }
+        let bytes = lexicon.rawBytes
+        let starts = lexicon.rawLineStarts
+        var acc: [String: Int32] = [:]
+        var line = lowerBound(q.bytes[0], bytes, starts)
+        while line < starts.count {
+            let (s, keyEnd) = keyRange(line, bytes, starts)
+            if s >= keyEnd { line += 1; continue }
+            if bytes[s] > q.bytes[0] { break }
+            let klen = keyEnd - s
+            if klen >= q.count {
+                var pure = true
+                var t = 0
+                while t < klen {
+                    if bytes[s + t] == 0x27 { pure = false; break }
+                    t += 1
+                }
+                if pure, lexicon.wordLength(ofLine: line) == 1 {
+                    var pref = true
+                    var i = 0
+                    while i < q.count {
+                        if bytes[s + i] != q.bytes[i] { pref = false; break }
+                        i += 1
+                    }
+                    if pref {
+                        let w = lexicon.word(ofLine: line)
+                        if acc[w] == nil { acc[w] = lexicon.freq(ofLine: line) }
+                    }
+                }
+            }
+            line += 1
+        }
+        guard !acc.isEmpty else { return [] }
+        return acc.sorted { a, b in
+            a.value != b.value ? a.value > b.value : a.key < b.key
+        }.prefix(cap).map { $0.key }
+    }
+
     /// 从 p 开始的所有词边
     private func edges(from p: Int, q: Query, cache: inout [Int: [Edge]]) -> [Edge] {
         if let hit = cache[p] { return hit }
@@ -120,7 +188,8 @@ final class CandidateEngine {
                 for seg in segs {
                     out.append(Edge(line: Int32(line), to: seg.to,
                                     score: score(freq: freq, wordLen: wlen, mode: seg.mode),
-                                    partial: seg.partial, firstScalar: fs, charLen: wlen))
+                                    partial: seg.partial, firstScalar: fs, charLen: wlen,
+                                    mode: seg.mode))
                 }
             }
             line += 1
@@ -276,9 +345,13 @@ final class CandidateEngine {
         var arr: [Candidate] = []
         var seen = Set<String>()
 
+        // 你只打了一个完整音节（zhu、ni、shi）：这时候要的是「这个读音的字」，
+        // 按字频排（zhu → 主 住 祝 猪 注 …），而不是拿混打去猜「知乎/账户/只会」
+        let oneSyllable = isWholeSyllable(q)
+
         // 1) 整句：把整串字母切成若干词吃完的路径
         //    只有「每个词之间的接缝在真实语料里出现过」才算人话，否则宁可不出
-        let sentences = sentencePaths(q, prev: prev, cache: &cache)
+        let sentences = oneSyllable ? [] : sentencePaths(q, prev: prev, cache: &cache)
         let natural = sentences.filter { $0.badJoins == 0 && ($0.joins == 0 || ($0.lmSum / Double($0.joins)) >= CandidateEngine.lmSentenceFloor) }
         let bestSentence = natural.first?.score ?? 0
         // 同一个开头最多给两句：「我都是如风/如飞/人防/人犯」这种近亲不该把栏位占满
@@ -300,7 +373,15 @@ final class CandidateEngine {
 
         // 2) 词：从第一个字母开始的整词候选（没吃完的字母留在输入区继续拼）
         var heads = edges(from: 0, q: q, cache: &cache)
-        heads.sort { $0.score > $1.score }
+        // 一个完整音节只认「全拼对得上」的条目，混打/简拼在这里纯属瞎猜
+        if oneSyllable {
+            heads = heads.filter { $0.mode == 1 }
+        }
+        heads.sort { a, b in
+            // 一个音节先出单字（zhu → 住 猪 主 祝），再出「西安」这种正好同音的整词
+            if oneSyllable, (a.charLen == 1) != (b.charLen == 1) { return a.charLen == 1 }
+            return a.score > b.score
+        }
         var tailCount = 0
         for e in heads {
             if arr.count >= limit { break }
@@ -323,6 +404,22 @@ final class CandidateEngine {
         arr.sort { a, b in
             if a.full != b.full { return a.full && !b.full }
             return a.score > b.score
+        }
+
+        // 2.6) 打不全（zh / sh 只打一半）：把「这些音节下的常用字」放最前面
+        if !oneSyllable {
+            let prefChars = syllablePrefixChars(q, cap: 10)
+            if !prefChars.isEmpty {
+                var lead: [Candidate] = []
+                for w in prefChars where !seen.contains(w) {
+                    seen.insert(w)
+                    lead.append(Candidate(text: w, score: 0, kind: 0))
+                }
+                if !lead.isEmpty {
+                    lead.append(contentsOf: arr)
+                    arr = lead
+                }
+            }
         }
 
         // 3) 片段记忆（邮箱 / 电话 / 地址）压在最前

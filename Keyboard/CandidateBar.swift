@@ -79,7 +79,9 @@ final class CandidateBar: UIView {
             b.setTitleColor(isSnippet ? Theme.accent
                                       : (isRaw ? Theme.keyText.withAlphaComponent(0.55) : Theme.keyText),
                             for: .normal)
-            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+            // 单字候选收窄一点：一屏能多放两三个字（打 zhu 要能看到「祝」）
+            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: cand.text.count == 1 ? 5 : 8,
+                                               bottom: 0, right: cand.text.count == 1 ? 5 : 8)
             b.tag = idx
             b.addTarget(self, action: #selector(tapCandidate(_:)), for: .touchUpInside)
             b.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(longCandidate(_:))))
