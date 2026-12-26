@@ -38,14 +38,14 @@ final class SpeechCapture: ObservableObject {
             Task { @MainActor in
                 guard state == .authorized else {
                     self.busy = false
-                    self.status = "没有语音识别权限：设置 → 拼音键盘 → 打开「语音识别」"
+                    self.status = "没有语音识别权限：设置 → 不正经输入法 → 打开「语音识别」"
                     return
                 }
                 AVAudioSession.sharedInstance().requestRecordPermission { granted in
                     Task { @MainActor in
                         self.busy = false
                         guard granted else {
-                            self.status = "没有麦克风权限：设置 → 拼音键盘 → 打开「麦克风」"
+                            self.status = "没有麦克风权限：设置 → 不正经输入法 → 打开「麦克风」"
                             return
                         }
                         self.startRecording()
@@ -235,7 +235,7 @@ struct VoiceInputView: View {
                         }
                     }
 
-                    Text("用法：在这里说完 → 「复制并上屏」→ 切到任意输入框的拼音键盘 → 点 🎤，文字直接打进去。\n（iOS 不允许键盘扩展直接用麦克风，所以录音放在这个 App 里。）")
+                    Text("用法：在这里说完 → 「复制并上屏」→ 切到任意输入框的不正经输入法 → 点 🎤，文字直接打进去。\n（iOS 不允许键盘扩展直接用麦克风，所以录音放在这个 App 里。）")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.leading)

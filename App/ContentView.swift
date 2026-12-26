@@ -24,9 +24,9 @@ struct GuideView: View {
         NavigationView {
             List {
                 Section("第一次使用") {
-                    StepRow(index: 1, text: "打开「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选择「拼音键盘」")
-                    StepRow(index: 2, text: "再点进「拼音键盘」，打开「允许完全访问」（同步、剪贴板导入需要它）")
-                    StepRow(index: 3, text: "在任意输入框长按地球键，切到「拼音键盘」")
+                    StepRow(index: 1, text: "打开「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选择「不正经输入法」")
+                    StepRow(index: 2, text: "再点进「不正经输入法」，打开「允许完全访问」（同步、剪贴板导入需要它）")
+                    StepRow(index: 3, text: "在任意输入框长按地球键，切到「不正经输入法」")
                 }
 
                 Section("怎么用") {
@@ -45,7 +45,7 @@ struct GuideView: View {
                     Text("Windows 端运行同目录的 sync_server.py，会显示二维码；手机在这里扫码即可把词库推过去，并把两边合并后的词库拉回来。")
                 }
             }
-            .navigationTitle("拼音键盘")
+            .navigationTitle("不正经输入法")
         }
     }
 }
