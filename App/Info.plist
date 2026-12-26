@@ -24,6 +24,10 @@
 	<string>AppIcon</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>语音输入需要麦克风，把你说的话转成文字</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>把语音识别成文字，并在本机整理成简洁的句子</string>
 	<key>NSCameraUsageDescription</key>
 	<string>扫描电脑上显示的二维码，用来同步你的输入法词库</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

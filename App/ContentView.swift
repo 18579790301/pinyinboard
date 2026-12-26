@@ -5,6 +5,8 @@ struct ContentView: View {
         TabView {
             GuideView()
                 .tabItem { Label("使用说明", systemImage: "keyboard") }
+            VoiceInputView()
+                .tabItem { Label("语音输入", systemImage: "mic.fill") }
             SyncView()
                 .tabItem { Label("同步", systemImage: "qrcode.viewfinder") }
         }
@@ -31,6 +33,7 @@ struct GuideView: View {
                     Text("· 一步联想：打完「我的」时会把常接的「我的车」直接放进候选第一位")
                     Text("· 片段记忆：邮箱、电话、地址输一次并回车，下次打前几个字母就出现在候选里，一点上屏")
                     Text("· 候选长按 = 存为常用片段；★ = 常用片段管理")
+                    Text("· 语音：在「语音输入」页说一句话，自动去掉「嗯/那个/就是说」和重复，点「复制并上屏」，回键盘点 🎤 一键打进去")
                 }
 
                 Section("同步") {

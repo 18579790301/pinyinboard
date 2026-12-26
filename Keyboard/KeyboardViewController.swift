@@ -123,6 +123,8 @@ final class KeyboardViewController: UIInputViewController,
         case "mode":
             keyboardView.latinMode.toggle()
             updateCandidates()
+        case "voice":
+            handleVoice()
         case "comma":
             commitBufferAsIs()
             textDocumentProxy.insertText("，")
@@ -230,6 +232,22 @@ final class KeyboardViewController: UIInputViewController,
     }
 
     /// 把当前拼音原样上屏（切换符号/标点时用）；拼音没选字就打断，不计入学习
+    /// 🎤：把 App 里「语音输入」整理好的文字（在剪贴板里）一键上屏
+    private func handleVoice() {
+        commitBufferAsIs()
+        guard hasFullAccess else {
+            candidateBar.update(composing: "需开启完全访问", candidates: [], prediction: false)
+            return
+        }
+        let text = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            candidateBar.update(composing: "先在本App语音输入并复制", candidates: [], prediction: false)
+            return
+        }
+        textDocumentProxy.insertText(text)
+        afterInsert(text)
+    }
+
     private func commitBufferAsIs() {
         guard !buffer.isEmpty else { return }
         textDocumentProxy.insertText(buffer)

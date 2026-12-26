@@ -104,13 +104,14 @@ final class KeyboardView: UIView {
         r3.append(KeyDef(id: "delete", title: "⌫", units: 1.4, special: true))
 
         let r4: [KeyDef] = [
-            KeyDef(id: "numbers", title: "123", units: 1.4, special: true),
-            KeyDef(id: "globe", title: "🌐", units: 0.9, special: true),
-            KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 1.0, special: true),
-            KeyDef(id: "comma", title: "，", units: 0.8, special: true),
-            KeyDef(id: "space", title: "空格", units: 3.4, special: false),
-            KeyDef(id: "period", title: "。", units: 0.8, special: true),
-            KeyDef(id: "return", title: "换行", units: 1.5, special: true)
+            KeyDef(id: "numbers", title: "123", units: 1.3, special: true),
+            KeyDef(id: "globe", title: "🌐", units: 0.8, special: true),
+            KeyDef(id: "voice", title: "🎤", units: 0.9, special: true),
+            KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 0.9, special: true),
+            KeyDef(id: "comma", title: "，", units: 0.7, special: true),
+            KeyDef(id: "space", title: "空格", units: 2.9, special: false),
+            KeyDef(id: "period", title: "。", units: 0.7, special: true),
+            KeyDef(id: "return", title: "换行", units: 1.4, special: true)
         ]
         return [r1, r2, r3, r4]
     }
@@ -129,13 +130,14 @@ final class KeyboardView: UIView {
             r3.append(KeyDef(id: ch, title: ch, units: 1, special: false))
         }
         let r4: [KeyDef] = [
-            KeyDef(id: "letters", title: "ABC", units: 1.4, special: true),
-            KeyDef(id: "globe", title: "🌐", units: 0.9, special: true),
-            KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 1.0, special: true),
-            KeyDef(id: "comma", title: "，", units: 0.8, special: true),
-            KeyDef(id: "space", title: "空格", units: 3.4, special: false),
-            KeyDef(id: "period", title: "。", units: 0.8, special: true),
-            KeyDef(id: "return", title: "换行", units: 1.5, special: true)
+            KeyDef(id: "letters", title: "ABC", units: 1.3, special: true),
+            KeyDef(id: "globe", title: "🌐", units: 0.8, special: true),
+            KeyDef(id: "voice", title: "🎤", units: 0.9, special: true),
+            KeyDef(id: "mode", title: latinMode ? "英" : "中", units: 0.9, special: true),
+            KeyDef(id: "comma", title: "，", units: 0.7, special: true),
+            KeyDef(id: "space", title: "空格", units: 2.9, special: false),
+            KeyDef(id: "period", title: "。", units: 0.7, special: true),
+            KeyDef(id: "return", title: "换行", units: 1.4, special: true)
         ]
         return [r1, r2, r3, r4]
     }
