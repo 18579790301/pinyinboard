@@ -24,6 +24,8 @@ workflows:
           ls -la
       - name: Archive unsigned app
         script: |
+          mkdir -p /tmp/xcodebuild_logs
+          set +e
           xcodebuild \
             -project PinyinBoard.xcodeproj \
             -scheme "$XCODE_SCHEME" \
@@ -35,7 +37,13 @@ workflows:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             ENABLE_BITCODE=NO \
-            archive
+            archive > /tmp/xcodebuild_logs/archive.log 2>&1
+          ST=$?
+          echo "===== ERRORS ====="
+          grep -nE "error:|ARCHIVE FAILED|BUILD FAILED" /tmp/xcodebuild_logs/archive.log | head -80
+          echo "===== TAIL ====="
+          tail -25 /tmp/xcodebuild_logs/archive.log
+          exit $ST
       - name: Package into unsigned IPA
         script: |
           cd build
